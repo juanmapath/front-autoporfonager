@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { User as UserIcon, LogOut, LogIn, Layers, FlaskConical } from "lucide-react";
+import { User as UserIcon, LogOut, LogIn, Layers, FlaskConical, Home } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 
 export default function Navbar() {
@@ -31,6 +31,17 @@ export default function Navbar() {
           {/* Staff Navigation ONLY for Strategies & Backtest */}
           {isAuthenticated && user?.is_staff && !isAuthPage && (
             <nav className="hidden md:flex items-center gap-1.5 text-xs font-semibold">
+              <Link
+                href="/"
+                className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                  pathname === "/"
+                    ? "bg-navy text-white font-bold shadow-sm"
+                    : "text-slate-muted hover:text-navy hover:bg-slate-50"
+                }`}
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>Home</span>
+              </Link>
               <Link
                 href="/admin/strategies"
                 className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${

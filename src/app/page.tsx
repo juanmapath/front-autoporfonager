@@ -759,7 +759,7 @@ export default function DashboardPage() {
             </div>
 
             {/* Right Column: Tabbed View for Positions and Recent Orders */}
-            <div className="lg:col-span-2 bg-white border border-slate-subtle rounded-2xl p-6 shadow-card-subtle space-y-5">
+            <div className="lg:col-span-2 bg-white border border-slate-subtle rounded-2xl p-6 shadow-card-subtle space-y-5 flex flex-col">
               {/* Tabs Switcher Header */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-subtle pb-4">
                 <div className="flex items-center gap-2">
@@ -826,7 +826,104 @@ export default function DashboardPage() {
 
               {/* Tab 1: Positions Table */}
               {activeTab === "positions" && (
-                <div className="space-y-4">
+                <div className="flex-1 flex flex-col space-y-4">
+                  {positionsSummary && positions.length > 0 && (
+                    <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
+                      {[
+                        { label: "Exposición bruta", value: fmtUsd(positionsSummary.gross_exposure) },
+                        { label: "Capital propio", value: fmtUsd(positionsSummary.own_capital_invested) },
+                        {
+                          label: "Financiado (margen)",
+                          value: fmtUsd(positionsSummary.financed),
+                          tone: positionsSummary.financed > 0 ? "text-amber-700" : undefined,
+                        },
+                        {
+                          label: "Apalancamiento",
+                          value: positionsSummary.leverage != null ? `${Number(positionsSummary.leverage).toFixed(2)}x` : "—",
+                          tone: positionsSummary.leverage > 1 ? "text-amber-700" : undefined,
+                        },
+                        {
+                          label: "PnL no realizado",
+                          value: fmtUsd(positionsSummary.unrealized_pnl),
+                          tone: positionsSummary.unrealized_pnl >= 0 ? "text-emerald-700" : "text-red-700",
+                        },
+                      ].map((k) => (
+                        <div key={k.label} className="bg-slate-canvas rounded-xl p-3 border border-slate-subtle">
+                          <div className="text-[10px] uppercase tracking-wider font-bold text-slate-muted">{k.label}</div>
+                          <div className={`font-bold font-mono mt-0.5 ${k.tone || "text-navy"}`}>{k.value}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {positions.length > 0 ? (
+                    <div className="overflow-auto flex-1 basis-0 min-h-[360px] rounded-lg border border-slate-subtle">
+                      <table className="w-full text-left text-xs text-navy">
+                        <thead className="sticky top-0 z-10 bg-slate-canvas text-slate-muted uppercase font-bold text-[10px] tracking-wider shadow-[0_1px_0_0_#EAECF0]">
+                          <tr>
+                            <th className="p-3 rounded-l-lg">Activo</th>
+                            <th className="p-3">Estrategia</th>
+                            <th className="p-3 text-right">Cantidad</th>
+                            <th className="p-3 text-right">Precio Medio</th>
+                            <th className="p-3 text-right">Precio Actual</th>
+                            <th className="p-3 text-right">Valor</th>
+                            <th className="p-3 text-right" title="Valor de la posición / capital actual del portafolio">% Port.</th>
+                            <th className="p-3 text-right">PnL No Realizado</th>
+                            <th className="p-3 text-right rounded-r-lg" title="Exposición de la manga / capital asignado a la manga">
+                              Apalanc.
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-subtle">
+                          {[...positions]
+                            .sort((a, b) => Number(b.market_value || 0) - Number(a.market_value || 0))
+                            .map((p, idx) => {
+                            const up = p.unrealized_pnl >= 0;
+                            const equity = Number(activePort.current_value ?? 0);
+                            const weight = equity > 0 ? (Number(p.market_value || 0) / equity) * 100 : null;
+                            return (
+                              <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                                <td className="p-3 font-bold text-navy">{p.instrument}</td>
+                                <td className="p-3 text-slate-muted">
+                                  {p.is_cash_sweep ? <span className="font-bold text-sky-700">Cash sweep ({p.instrument})</span> : p.strategy}
+                                </td>
+                                <td className="p-3 font-mono font-semibold text-right">{Number(p.qty).toLocaleString("en-US", { maximumFractionDigits: 4 })}</td>
+                                <td className="p-3 font-mono text-slate-muted text-right">{fmtUsd(p.avg_cost)}</td>
+                                <td
+                                  className="p-3 font-mono text-right"
+                                  title={p.price_as_of ? `Precio a ${new Date(p.price_as_of).toLocaleString("es-ES")}` : undefined}
+                                >
+                                  {fmtUsd(p.last_price)}
+                                </td>
+                                <td className="p-3 font-mono text-right">{fmtUsd(p.market_value)}</td>
+                                <td className="p-3 font-mono font-semibold text-right">{weight != null ? `${weight.toFixed(1)}%` : "—"}</td>
+                                <td className={`p-3 font-mono font-bold text-right ${up ? "text-emerald-700" : "text-red-700"}`}>
+                                  <div>{fmtUsd(p.unrealized_pnl)}</div>
+                                  <div className="text-[10px] font-semibold">
+                                    {up ? "+" : ""}
+                                    {Number(p.unrealized_pnl_pct).toFixed(2)}%
+                                  </div>
+                                </td>
+                                <td
+                                  className="p-3 font-mono text-right"
+                                  title={`Propio: ${fmtUsd(p.own_capital)} · Financiado: ${fmtUsd(p.financed)}`}
+                                >
+                                  <div className={p.sleeve_leverage > 1 ? "font-bold text-amber-700" : "text-navy"}>
+                                    {p.sleeve_leverage != null ? `${Number(p.sleeve_leverage).toFixed(2)}x` : "—"}
+                                  </div>
+                                  {p.financed > 0 && <div className="text-[10px] text-slate-muted">{fmtUsd(p.financed)} fin.</div>}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="p-10 text-center text-xs text-slate-muted bg-slate-canvas rounded-xl border border-dashed border-slate-subtle space-y-2">
+                      <p className="font-semibold text-navy">No hay posiciones abiertas actualmente</p>
+                      <p>Se generarán automáticamente cuando las estrategias emitan señales de compra en la ventana de mercado (15:35 - 15:48 ET).</p>
+                    </div>
+                  )}
                   {cashSweep?.enabled && (
                     <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 text-xs space-y-2">
                       <div className="flex items-center justify-between">
@@ -861,105 +958,14 @@ export default function DashboardPage() {
                       </div>
                     </div>
                   )}
-                  {positionsSummary && positions.length > 0 && (
-                    <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
-                      {[
-                        { label: "Exposición bruta", value: fmtUsd(positionsSummary.gross_exposure) },
-                        { label: "Capital propio", value: fmtUsd(positionsSummary.own_capital_invested) },
-                        {
-                          label: "Financiado (margen)",
-                          value: fmtUsd(positionsSummary.financed),
-                          tone: positionsSummary.financed > 0 ? "text-amber-700" : undefined,
-                        },
-                        {
-                          label: "Apalancamiento",
-                          value: positionsSummary.leverage != null ? `${Number(positionsSummary.leverage).toFixed(2)}x` : "—",
-                          tone: positionsSummary.leverage > 1 ? "text-amber-700" : undefined,
-                        },
-                        {
-                          label: "PnL no realizado",
-                          value: fmtUsd(positionsSummary.unrealized_pnl),
-                          tone: positionsSummary.unrealized_pnl >= 0 ? "text-emerald-700" : "text-red-700",
-                        },
-                      ].map((k) => (
-                        <div key={k.label} className="bg-slate-canvas rounded-xl p-3 border border-slate-subtle">
-                          <div className="text-[10px] uppercase tracking-wider font-bold text-slate-muted">{k.label}</div>
-                          <div className={`font-bold font-mono mt-0.5 ${k.tone || "text-navy"}`}>{k.value}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {positions.length > 0 ? (
-                    <div className="overflow-auto h-[360px] rounded-lg border border-slate-subtle">
-                      <table className="w-full text-left text-xs text-navy">
-                        <thead className="sticky top-0 z-10 bg-slate-canvas text-slate-muted uppercase font-bold text-[10px] tracking-wider shadow-[0_1px_0_0_#EAECF0]">
-                          <tr>
-                            <th className="p-3 rounded-l-lg">Activo</th>
-                            <th className="p-3">Estrategia</th>
-                            <th className="p-3 text-right">Cantidad</th>
-                            <th className="p-3 text-right">Precio Medio</th>
-                            <th className="p-3 text-right">Precio Actual</th>
-                            <th className="p-3 text-right">Valor</th>
-                            <th className="p-3 text-right">PnL No Realizado</th>
-                            <th className="p-3 text-right rounded-r-lg" title="Exposición de la manga / capital asignado a la manga">
-                              Apalanc.
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-subtle">
-                          {positions.map((p, idx) => {
-                            const up = p.unrealized_pnl >= 0;
-                            return (
-                              <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                                <td className="p-3 font-bold text-navy">{p.instrument}</td>
-                                <td className="p-3 text-slate-muted">
-                                  {p.is_cash_sweep ? <span className="font-bold text-sky-700">Cash sweep ({p.instrument})</span> : p.strategy}
-                                </td>
-                                <td className="p-3 font-mono font-semibold text-right">{Number(p.qty).toLocaleString("en-US", { maximumFractionDigits: 4 })}</td>
-                                <td className="p-3 font-mono text-slate-muted text-right">{fmtUsd(p.avg_cost)}</td>
-                                <td
-                                  className="p-3 font-mono text-right"
-                                  title={p.price_as_of ? `Precio a ${new Date(p.price_as_of).toLocaleString("es-ES")}` : undefined}
-                                >
-                                  {fmtUsd(p.last_price)}
-                                </td>
-                                <td className="p-3 font-mono text-right">{fmtUsd(p.market_value)}</td>
-                                <td className={`p-3 font-mono font-bold text-right ${up ? "text-emerald-700" : "text-red-700"}`}>
-                                  <div>{fmtUsd(p.unrealized_pnl)}</div>
-                                  <div className="text-[10px] font-semibold">
-                                    {up ? "+" : ""}
-                                    {Number(p.unrealized_pnl_pct).toFixed(2)}%
-                                  </div>
-                                </td>
-                                <td
-                                  className="p-3 font-mono text-right"
-                                  title={`Propio: ${fmtUsd(p.own_capital)} · Financiado: ${fmtUsd(p.financed)}`}
-                                >
-                                  <div className={p.sleeve_leverage > 1 ? "font-bold text-amber-700" : "text-navy"}>
-                                    {p.sleeve_leverage != null ? `${Number(p.sleeve_leverage).toFixed(2)}x` : "—"}
-                                  </div>
-                                  {p.financed > 0 && <div className="text-[10px] text-slate-muted">{fmtUsd(p.financed)} fin.</div>}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : (
-                    <div className="p-10 text-center text-xs text-slate-muted bg-slate-canvas rounded-xl border border-dashed border-slate-subtle space-y-2">
-                      <p className="font-semibold text-navy">No hay posiciones abiertas actualmente</p>
-                      <p>Se generarán automáticamente cuando las estrategias emitan señales de compra en la ventana de mercado (15:35 - 15:48 ET).</p>
-                    </div>
-                  )}
                 </div>
               )}
 
               {/* Tab 3: Aportes a la cuenta (capital inicial + depósitos y retiros) */}
               {activeTab === "contributions" && (
-                <div>
+                <div className="flex-1 flex flex-col">
                   {contributions.length > 0 ? (
-                    <div className="overflow-auto h-[360px] rounded-lg border border-slate-subtle">
+                    <div className="overflow-auto flex-1 basis-0 min-h-[360px] rounded-lg border border-slate-subtle">
                       <table className="w-full text-left text-xs text-navy">
                         <thead className="sticky top-0 z-10 bg-slate-canvas text-slate-muted uppercase font-bold text-[10px] tracking-wider shadow-[0_1px_0_0_#EAECF0]">
                           <tr>
@@ -1017,9 +1023,9 @@ export default function DashboardPage() {
 
               {/* Tab 2: Recent Orders Table (Live Data from API) */}
               {activeTab === "orders" && (
-                <div>
+                <div className="flex-1 flex flex-col">
                   {recentOrders.length > 0 ? (
-                    <div className="overflow-auto h-[360px] rounded-lg border border-slate-subtle">
+                    <div className="overflow-auto flex-1 basis-0 min-h-[360px] rounded-lg border border-slate-subtle">
                       <table className="w-full text-left text-xs text-navy">
                         <thead className="sticky top-0 z-10 bg-slate-canvas text-slate-muted uppercase font-bold text-[10px] tracking-wider shadow-[0_1px_0_0_#EAECF0]">
                           <tr>
