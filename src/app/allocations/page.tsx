@@ -22,9 +22,16 @@ import {
   Bot,
   PieChart,
   Building2,
+  Clock,
+  X,
 } from "lucide-react";
 import { fetchApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+
+function formatDate(iso: string) {
+  const [y, m, d] = iso.split("-").map((n) => parseInt(n));
+  return new Date(y, m - 1, d).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
+}
 
 function AllocationsContent() {
   const searchParams = useSearchParams();
@@ -44,6 +51,16 @@ function AllocationsContent() {
   const [preview, setPreview] = useState<any>(null);
   const [driftData, setDriftData] = useState<any | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string>("");
+
+  // Cuándo se aplica un cambio de pesos y cambios pendientes del portafolio
+  const [applyAt, setApplyAt] = useState<"next_session" | "next_rebalance">("next_session");
+  const [pendingInfo, setPendingInfo] = useState<any | null>(null);
+  // Plan del cambio (vista previa) que el usuario confirma antes de guardar
+  const [confirmPlan, setConfirmPlan] = useState<any | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  // Pesos guardados (en % redondeado y valor original) para enviar sin redondeo lo que no se tocó
+  const [savedWeights, setSavedWeights] = useState<{ [id: number]: { pct: number; raw: string } }>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,6 +107,9 @@ function AllocationsContent() {
         setRebalTol(parseFloat(targetPort.rebalance_tolerance) || 0.1);
         setRebalMode(targetPort.rebalance_tolerance_mode || "relative");
         loadSweepConfig(targetPort);
+        loadSavedWeights(targetPort);
+        loadPending(targetPort.id);
+        if ((targetPort.rebalance_frequency || "daily") === "never") setApplyAt("next_session");
         initializeSelections(targetPort, strats);
         loadDrift(targetPort.id);
       }
@@ -97,6 +117,51 @@ function AllocationsContent() {
       setError(e.message || "Error al cargar estrategias y portafolios.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadPending = async (portId: number) => {
+    try {
+      const data = await fetchApi(`/portfolios/${portId}/allocation-changes/`);
+      setPendingInfo(data);
+    } catch (e) {
+      console.warn("Could not load pending allocation changes:", e);
+    }
+  };
+
+  const loadSavedWeights = (port: any) => {
+    const map: { [id: number]: { pct: number; raw: string } } = {};
+    (port?.allocations || []).forEach((a: any) => {
+      if (a.enabled && parseFloat(a.target_weight) > 0) {
+        map[a.strategy] = { pct: Math.round(parseFloat(a.target_weight) * 100), raw: String(a.target_weight) };
+      }
+    });
+    setSavedWeights(map);
+  };
+
+  const refreshPortfolio = async (portId: number) => {
+    try {
+      const fresh = await fetchApi(`/portfolios/${portId}/`);
+      setPortfolios((prev) => prev.map((p) => (p.id === portId ? fresh : p)));
+      setCurrentPortfolio(fresh);
+      loadSavedWeights(fresh);
+    } catch (e) {
+      console.warn("Could not refresh portfolio:", e);
+    }
+  };
+
+  const handleCancelPending = async (ids?: number[]) => {
+    if (!selectedPortId) return;
+    setError(null);
+    try {
+      const data = await fetchApi(`/portfolios/${selectedPortId}/allocation-changes/cancel/`, {
+        method: "POST",
+        body: JSON.stringify(ids ? { ids } : {}),
+      });
+      setPendingInfo(data);
+      loadPending(selectedPortId);
+    } catch (e: any) {
+      setError("Error al cancelar cambios pendientes: " + e.message);
     }
   };
 
@@ -142,10 +207,13 @@ function AllocationsContent() {
       setRebalTol(parseFloat(p.rebalance_tolerance) || 0.1);
       setRebalMode(p.rebalance_tolerance_mode || "relative");
       loadSweepConfig(p);
+      loadSavedWeights(p);
+      if ((p.rebalance_frequency || "daily") === "never") setApplyAt("next_session");
       initializeSelections(p, strategies);
     }
     setPreview(null);
     loadDrift(portId);
+    loadPending(portId);
   };
 
   const toggleBotSelection = (botId: number) => {
@@ -203,25 +271,56 @@ function AllocationsContent() {
     }
   };
 
+  // Build allocation list for all strategies: selected ones get their weight, unselected get 0.
+  // Un peso no tocado se envía con su valor original (sin redondear a %), así el backend no lo
+  // ve como cambio: solo las filas que cambian se aplican o quedan pendientes.
+  const buildAllocList = () =>
+    strategies.map((strat) => {
+      const saved = savedWeights[strat.id];
+      let target = "0.0000";
+      if (selectedBotIds.includes(strat.id)) {
+        const pct = weights[strat.id] || 0;
+        target = saved && saved.pct === pct ? saved.raw : (pct / 100).toFixed(4);
+      }
+      return { strategy: strat.id, target_weight: target };
+    });
+
+  const effectiveApplyAt = rebalFreq === "never" ? "next_session" : applyAt;
+
+  // Antes de guardar se muestra qué se hará: qué bots se recortan, cuáles reciben capital y cuándo.
+  const handleSaveClick = async () => {
+    if (totalWeight > 100 || !selectedPortId) return;
+    setError(null);
+    setPlanLoading(true);
+    try {
+      const plan = await fetchApi(`/portfolios/${selectedPortId}/allocations/preview/`, {
+        method: "POST",
+        body: JSON.stringify({
+          allocations: buildAllocList(),
+          apply_at: effectiveApplyAt,
+          rebalance_frequency: rebalFreq,
+        }),
+      });
+      if (!plan?.changed) {
+        await handleSaveAllocations();
+      } else {
+        setConfirmPlan(plan);
+      }
+    } catch (err: any) {
+      setError("Error al calcular el plan del cambio: " + err.message);
+    } finally {
+      setPlanLoading(false);
+    }
+  };
+
   const handleSaveAllocations = async () => {
     if (totalWeight > 100 || !selectedPortId) return;
     setError(null);
+    setConfirmPlan(null);
     try {
-      // Build allocation list for all strategies: selected ones get their weight, unselected get 0
-      const allocList = strategies.map((strat) => ({
-        strategy: strat.id,
-        target_weight: selectedBotIds.includes(strat.id)
-          ? ((weights[strat.id] || 0) / 100).toFixed(4)
-          : "0.0000",
-      }));
+      const allocList = buildAllocList();
 
-      // Update allocations
-      await fetchApi(`/portfolios/${selectedPortId}/allocations/`, {
-        method: "PUT",
-        body: JSON.stringify({ allocations: allocList }),
-      });
-
-      // Update portfolio rebalance policy
+      // Primero la política: la validación de apply_at depende de la frecuencia de rebalanceo.
       await fetchApi(`/portfolios/${selectedPortId}/`, {
         method: "PATCH",
         body: JSON.stringify({
@@ -235,7 +334,23 @@ function AllocationsContent() {
         }),
       });
 
+      const mode = effectiveApplyAt;
+      const result = await fetchApi(`/portfolios/${selectedPortId}/allocations/`, {
+        method: "PUT",
+        body: JSON.stringify({ allocations: allocList, apply_at: mode }),
+      });
+
+      if (!result?.changed) {
+        setSaveMessage("Política guardada. Los pesos no cambiaron: no se dispara ningún rebalanceo.");
+      } else if (mode === "next_rebalance") {
+        const when = result.estimated_apply_date ? formatDate(result.estimated_apply_date) : "el próximo rebalanceo";
+        setSaveMessage(`Cambio de pesos programado para el rebalanceo del portafolio (${when}).`);
+      } else {
+        setSaveMessage("Pesos actualizados: los movimientos de capital se harán en la próxima sesión.");
+      }
       setSavedSuccess(true);
+      refreshPortfolio(selectedPortId);
+      loadPending(selectedPortId);
       loadDrift(selectedPortId);
       setTimeout(() => setSavedSuccess(false), 4000);
     } catch (err: any) {
@@ -251,6 +366,17 @@ function AllocationsContent() {
       </div>
     );
   }
+
+  const pendingChanges: any[] = pendingInfo?.pending_changes || [];
+  const pendingWhen = (() => {
+    if (!pendingInfo || pendingChanges.length === 0) return "";
+    if (pendingInfo.apply_trigger === "manual_rebalance_required")
+      return "La frecuencia es «Solo por cambio de señal»: se aplicarán con el próximo rebalanceo manual.";
+    const d = pendingInfo.estimated_apply_date ? formatDate(pendingInfo.estimated_apply_date) : "—";
+    return pendingInfo.apply_trigger === "manual_rebalance"
+      ? `Se aplicarán con el rebalanceo manual pedido (sesión del ${d}).`
+      : `Se aplicarán en el próximo rebalanceo del portafolio: ${d} (estimado).`;
+  })();
 
   const activeBroker = currentPortfolio?.primary_broker || (currentPortfolio?.broker_accounts && currentPortfolio.broker_accounts[0]);
 
@@ -508,7 +634,10 @@ function AllocationsContent() {
                 <label className="text-xs text-navy font-bold block mb-1">Frecuencia del rebalanceo entre bots</label>
                 <select
                   value={rebalFreq}
-                  onChange={(e) => setRebalFreq(e.target.value)}
+                  onChange={(e) => {
+                    setRebalFreq(e.target.value);
+                    if (e.target.value === "never") setApplyAt("next_session");
+                  }}
                   className="w-full bg-slate-canvas border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-semibold focus:outline-none focus:border-tech-blue"
                 >
                   <option value="daily">Diaria (Daily)</option>
@@ -553,7 +682,7 @@ function AllocationsContent() {
                   Criterio de Tolerancia
                 </span>
                 <p className="text-[11px] leading-relaxed">
-                  Cada bot conserva sus ganancias y pérdidas entre fechas. En la fecha de rebalanceo, si algún bot se desvía más de ±{(rebalTol * 100).toFixed(0)}% ({rebalMode === "absolute" ? "puntos de peso" : "de su peso objetivo"}), se reajusta el capital de todos a su peso objetivo. Un cambio de pesos reajusta de inmediato. Cada bot decide además su propio rebalanceo de activos (ver configuración del bot).
+                  Cada bot conserva sus ganancias y pérdidas entre fechas. En la fecha de rebalanceo, si algún bot se desvía más de ±{(rebalTol * 100).toFixed(0)}% ({rebalMode === "absolute" ? "puntos de peso" : "de su peso objetivo"}), se reajusta el capital de todos a su peso objetivo. Un cambio de pesos se aplica en la próxima sesión o, si lo eliges al guardar, en el próximo rebalanceo del portafolio, y solo mueve el capital de los bots que cambian usando la caja disponible (lo que liberan los bots que bajan o se eliminan, más la caja sin asignar); lo que falte se completa en la siguiente fecha de rebalanceo. Cada bot decide además su propio rebalanceo de activos (ver configuración del bot).
                 </p>
               </div>
             </div>
@@ -742,6 +871,59 @@ function AllocationsContent() {
                 })}
               </div>
 
+              <div className="pt-4 border-t border-slate-subtle space-y-2">
+                <span className="text-xs font-bold text-navy block">¿Cuándo aplicar el cambio de pesos?</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    {
+                      value: "next_session",
+                      title: "Próxima sesión",
+                      desc: "Se reajustan las mangas y las posiciones de los bots afectados en la próxima sesión de cierre.",
+                    },
+                    {
+                      value: "next_rebalance",
+                      title: "Próximo rebalanceo del portafolio",
+                      desc:
+                        rebalFreq === "never"
+                          ? "No disponible: la frecuencia «Solo por cambio de señal» no tiene fecha de rebalanceo."
+                          : "Queda pendiente y se aplica en la próxima fecha de rebalanceo entre bots.",
+                    },
+                  ].map((opt) => {
+                    const disabled = opt.value === "next_rebalance" && rebalFreq === "never";
+                    const active = applyAt === opt.value && !disabled;
+                    return (
+                      <label
+                        key={opt.value}
+                        className={`p-3 rounded-xl border text-xs flex items-start gap-2 transition-all ${
+                          disabled
+                            ? "bg-slate-50 border-slate-subtle text-slate-400 cursor-not-allowed"
+                            : active
+                            ? "bg-tech-blue/5 border-tech-blue ring-1 ring-tech-blue cursor-pointer"
+                            : "bg-slate-canvas border-slate-subtle hover:bg-slate-100 cursor-pointer"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="apply_at"
+                          value={opt.value}
+                          checked={active}
+                          disabled={disabled}
+                          onChange={() => setApplyAt(opt.value as "next_session" | "next_rebalance")}
+                          className="mt-0.5 accent-tech-blue"
+                        />
+                        <span>
+                          <span className={`font-bold block ${disabled ? "" : "text-navy"}`}>{opt.title}</span>
+                          <span className="text-[11px] text-slate-muted">{opt.desc}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-slate-muted">
+                  Solo se guardan los bots cuyo peso cambia. Un cambio nuevo reemplaza al pendiente del mismo bot.
+                </p>
+              </div>
+
               <div className="flex items-center justify-between pt-4 border-t border-slate-subtle">
                 <div className="flex items-center gap-2">
                   <button
@@ -761,15 +943,15 @@ function AllocationsContent() {
                 </div>
 
                 <button
-                  disabled={totalWeight > 100 || !selectedPortId}
-                  onClick={handleSaveAllocations}
+                  disabled={totalWeight > 100 || !selectedPortId || planLoading}
+                  onClick={handleSaveClick}
                   className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold transition-all ${
                     totalWeight <= 100
                       ? "bg-navy hover:bg-navy-hover text-white shadow-navy-glow"
                       : "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
                   }`}
                 >
-                  <span>Guardar Distribución y Política</span>
+                  <span>{planLoading ? "Calculando cambios..." : "Guardar Distribución y Política"}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
@@ -777,7 +959,56 @@ function AllocationsContent() {
               {savedSuccess && (
                 <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-xs flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-success flex-shrink-0" />
-                  <span>Asignaciones y política de rebalanceo guardadas con éxito.</span>
+                  <span>{saveMessage || "Asignaciones y política de rebalanceo guardadas con éxito."}</span>
+                </div>
+              )}
+
+              {pendingChanges.length > 0 && (
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2 text-amber-800">
+                      <Clock className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold block">Cambios de pesos pendientes ({pendingChanges.length})</span>
+                        <span className="text-[11px]">{pendingWhen}</span>
+                        {pendingInfo?.plan?.messages?.length > 0 && (
+                          <ul className="mt-2 space-y-0.5 text-[11px] text-amber-900 list-disc pl-4">
+                            {pendingInfo.plan.messages.slice(1).map((m: string, i: number) => (
+                              <li key={i}>{m}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleCancelPending()}
+                      className="text-[11px] font-bold text-amber-800 hover:text-red-700 px-2.5 py-1 rounded-lg border border-amber-300 bg-white whitespace-nowrap"
+                    >
+                      Cancelar todos
+                    </button>
+                  </div>
+                  <ul className="space-y-1.5">
+                    {pendingChanges.map((c: any) => (
+                      <li
+                        key={c.id}
+                        className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-3 py-2"
+                      >
+                        <span className="font-bold text-navy">{c.strategy_name}</span>
+                        <span className="flex items-center gap-3">
+                          <span className="font-mono text-navy">
+                            {(parseFloat(c.old_weight) * 100).toFixed(1)}% → {(parseFloat(c.new_weight) * 100).toFixed(1)}%
+                          </span>
+                          <button
+                            onClick={() => handleCancelPending([c.id])}
+                            title="Cancelar este cambio"
+                            className="text-slate-400 hover:text-red-600"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>
@@ -829,6 +1060,133 @@ function AllocationsContent() {
           </div>
         </div>
       )}
+
+      {confirmPlan && (
+        <ChangePlanModal
+          plan={confirmPlan}
+          onCancel={() => setConfirmPlan(null)}
+          onConfirm={handleSaveAllocations}
+        />
+      )}
+    </div>
+  );
+}
+
+const ACTION_LABELS: { [k: string]: string } = {
+  new: "Nueva",
+  removed: "Se elimina",
+  increase: "Sube",
+  decrease: "Se recorta",
+  unchanged: "Sin cambios",
+  rebalanced: "Se reajusta",
+};
+
+function money(v: number) {
+  const sign = v > 0 ? "+" : v < 0 ? "−" : "";
+  return `${sign}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+}
+
+function ChangePlanModal({ plan, onCancel, onConfirm }: { plan: any; onCancel: () => void; onConfirm: () => void }) {
+  const isFull = plan.mode === "full";
+  return (
+    <div className="fixed inset-0 z-50 bg-navy/40 flex items-center justify-center p-4" onClick={onCancel}>
+      <div
+        className="bg-white rounded-2xl shadow-xl border border-slate-subtle w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="font-heading font-extrabold text-lg text-navy">Esto es lo que se hará</h2>
+            <p className="text-xs text-slate-muted mt-0.5">
+              {plan.apply_date ? `Fecha de los movimientos: ${formatDate(plan.apply_date)}` : "Sin fecha programada"}
+              {" · "}
+              {plan.mode === "incremental"
+                ? "Solo se mueven las estrategias que cambian"
+                : isFull
+                ? "Reajuste de todas las estrategias"
+                : "Asignación inicial"}
+            </p>
+          </div>
+          <button onClick={onCancel} className="text-slate-400 hover:text-navy" title="Cerrar">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {isFull && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 flex gap-2">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+            <span>Ese día se reajustarán todas las estrategias a su peso objetivo, incluidas las que no cambiaste.</span>
+          </div>
+        )}
+
+        <ul className="space-y-1 text-xs text-navy list-disc pl-5">
+          {(plan.messages || []).map((m: string, i: number) => (
+            <li key={i}>{m}</li>
+          ))}
+        </ul>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-muted border-b border-slate-subtle">
+                <th className="py-2 pr-3 font-bold">Estrategia</th>
+                <th className="py-2 pr-3 font-bold">Acción</th>
+                <th className="py-2 pr-3 font-bold text-right">Peso</th>
+                <th className="py-2 pr-3 font-bold text-right">Valor actual</th>
+                <th className="py-2 pr-3 font-bold text-right">Movimiento</th>
+                <th className="py-2 font-bold text-right">Pendiente</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(plan.sleeves || []).map((r: any) => (
+                <tr key={r.strategy_id} className="border-b border-slate-100">
+                  <td className="py-2 pr-3 font-bold text-navy">{r.strategy_name}</td>
+                  <td className="py-2 pr-3">{ACTION_LABELS[r.action] || r.action}</td>
+                  <td className="py-2 pr-3 text-right font-mono">
+                    {(r.old_weight * 100).toFixed(1)}% → {(r.new_weight * 100).toFixed(1)}%
+                  </td>
+                  <td className="py-2 pr-3 text-right font-mono">{money(r.current_value).replace("+", "")}</td>
+                  <td
+                    className={`py-2 pr-3 text-right font-mono font-bold ${
+                      r.transfer > 0 ? "text-emerald-700" : r.transfer < 0 ? "text-red-700" : "text-slate-400"
+                    }`}
+                  >
+                    {r.transfer ? money(r.transfer) : "—"}
+                  </td>
+                  <td className="py-2 text-right font-mono text-amber-700">
+                    {r.shortfall ? money(r.shortfall).replace("+", "") : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {plan.shortfall_total > 0 && (
+          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+            La caja disponible no alcanza: faltan {money(plan.shortfall_total).replace("+", "")} que se fondearán{" "}
+            {plan.shortfall_resolves_on
+              ? `en el rebalanceo del portafolio del ${formatDate(plan.shortfall_resolves_on)}`
+              : "con el próximo rebalanceo manual"}
+            , sin vender otras estrategias antes.
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2 pt-2 border-t border-slate-subtle">
+          <button
+            onClick={onCancel}
+            className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-muted text-xs font-bold rounded-xl border border-slate-subtle"
+          >
+            Volver
+          </button>
+          <button
+            onClick={onConfirm}
+            className="px-6 py-2.5 bg-navy hover:bg-navy-hover text-white text-xs font-bold rounded-xl shadow-navy-glow"
+          >
+            Confirmar cambio
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
