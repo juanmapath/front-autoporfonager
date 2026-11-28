@@ -98,6 +98,7 @@ export default function DashboardPage() {
   const [isEditingCredentials, setIsEditingCredentials] = useState(false);
   const [syncingBroker, setSyncingBroker] = useState(false);
   const [disconnectingBroker, setDisconnectingBroker] = useState(false);
+  const [disconnectPreview, setDisconnectPreview] = useState<any>(null);
   const [modalSuccessMsg, setModalSuccessMsg] = useState<string | null>(null);
 
   const [brokerLabel, setBrokerLabel] = useState("Alpaca");
@@ -204,6 +205,7 @@ export default function DashboardPage() {
 
   const handleOpenBrokerModal = (port: any) => {
     setActiveModalPort(port);
+    setDisconnectPreview(null);
     const existingBroker = port.primary_broker || (port.broker_accounts && port.broker_accounts[0]);
 
     if (existingBroker) {
@@ -263,6 +265,19 @@ export default function DashboardPage() {
     e.preventDefault();
     setBrokerError(null);
     try {
+      // Cuenta ya vinculada: rotar la key (debe ser de la misma cuenta Alpaca; si no, el backend responde 409).
+      if (isEditingCredentials && activeModalPort?.broker_accounts?.length > 0 && provider === "alpaca") {
+        await fetchApi(`/portfolios/${portfolioId}/rotate-broker-key/`, {
+          method: "POST",
+          body: JSON.stringify({ api_key: apiKey, secret_key: secretKey }),
+        });
+        setModalSuccessMsg("API key rotada y capital sincronizado.");
+        await loadPortfolios();
+        setTimeout(() => {
+          setActiveModalPort(null);
+        }, 1500);
+        return;
+      }
       await fetchApi(`/portfolios/${portfolioId}/broker-accounts/`, {
         method: "POST",
         body: JSON.stringify({
@@ -308,21 +323,45 @@ export default function DashboardPage() {
     }
   };
 
+  // Paso 1: consulta posiciones abiertas y si el mercado permite cerrarlas ahora.
   const handleDisconnectBroker = async (portfolioId: number) => {
-    if (!confirm("¿Estás seguro de que deseas desvincular la cuenta de broker de este portafolio?")) {
-      return;
+    setBrokerError(null);
+    setDisconnectingBroker(true);
+    try {
+      const preview = await fetchApi(`/portfolios/${portfolioId}/disconnect-broker/`, { method: "GET" });
+      if (preview?.open_positions?.length > 0) {
+        setDisconnectPreview(preview); // el modal muestra las opciones
+        return;
+      }
+      if (!confirm(
+        "¿Desvincular la cuenta de broker de este portafolio?\n\n" +
+        "El portafolio quedará pausado (no operará) hasta que vuelvas a vincular la cuenta. El historial se conserva."
+      )) {
+        return;
+      }
+      await confirmDisconnectBroker(portfolioId, false);
+    } catch (err: any) {
+      setBrokerError(err.message || "Error al desvincular el broker.");
+    } finally {
+      setDisconnectingBroker(false);
     }
+  };
+
+  // Paso 2: desvincula, cerrando o no las posiciones abiertas.
+  const confirmDisconnectBroker = async (portfolioId: number, closePositions: boolean) => {
     setDisconnectingBroker(true);
     setBrokerError(null);
     try {
-      await fetchApi(`/portfolios/${portfolioId}/disconnect-broker/`, {
+      const res = await fetchApi(`/portfolios/${portfolioId}/disconnect-broker/`, {
         method: "POST",
+        body: JSON.stringify({ confirm: true, close_positions: closePositions }),
       });
-      setModalSuccessMsg("Broker desvinculado exitosamente.");
+      setDisconnectPreview(null);
+      setModalSuccessMsg(res?.warning || "Broker desvinculado. El portafolio quedó pausado.");
       await loadPortfolios();
       setTimeout(() => {
         setActiveModalPort(null);
-      }, 1000);
+      }, 4000);
     } catch (err: any) {
       setBrokerError(err.message || "Error al desvincular el broker.");
     } finally {
@@ -712,11 +751,26 @@ export default function DashboardPage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 text-[11px]">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-success animate-pulse" />
-                        <span>Conectada</span>
-                      </div>
+                      {primaryBroker.order_policy?.health?.ok === false ? (
+                        <div className="flex items-center gap-1.5 text-red-700 font-bold bg-red-50 px-2.5 py-1 rounded-lg border border-red-200 text-[11px]">
+                          <AlertCircle className="w-3.5 h-3.5 text-red-600" />
+                          <span>No operable</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 text-[11px]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-success animate-pulse" />
+                          <span>Conectada</span>
+                        </div>
+                      )}
                     </div>
+
+                    {primaryBroker.order_policy?.health?.ok === false && (
+                      <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg space-y-1">
+                        <div className="font-bold">El broker no deja operar este portafolio</div>
+                        <div>{primaryBroker.order_policy.health.action}</div>
+                        <div className="text-[10px] font-mono opacity-80">{primaryBroker.order_policy.health.error}</div>
+                      </div>
+                    )}
 
                     {/* Broker Balance Details */}
                     {primaryBroker.order_policy && (
@@ -1210,11 +1264,35 @@ export default function DashboardPage() {
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5 text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 text-xs">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-success" />
-                        <span>Activo</span>
-                      </div>
+                      {acc.order_policy?.health?.ok === false ? (
+                        <div className="flex items-center gap-1.5 text-red-700 font-bold bg-red-50 px-2.5 py-1 rounded-lg border border-red-200 text-xs">
+                          <AlertCircle className="w-3.5 h-3.5 text-red-600" />
+                          <span>No operable</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 text-xs">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-success" />
+                          <span>Activo</span>
+                        </div>
+                      )}
                     </div>
+
+                    {acc.order_policy?.health?.ok === false && (
+                      <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl space-y-2">
+                        <div className="font-bold">El broker no deja operar este portafolio (hoy no se rebalancea)</div>
+                        <div>{acc.order_policy.health.action}</div>
+                        <div className="text-[10px] font-mono opacity-80">{acc.order_policy.health.error}</div>
+                        {["invalid_key", "wrong_account", "no_credentials"].includes(acc.order_policy.health.problem) && (
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingCredentials(true)}
+                            className="py-1.5 px-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg"
+                          >
+                            Rotar API key
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     {/* Capital Overview */}
                     <div className="p-3 bg-white rounded-xl border border-slate-200 grid grid-cols-2 gap-2 text-xs font-mono">
@@ -1244,6 +1322,58 @@ export default function DashboardPage() {
                   </div>
                 ))}
 
+                {/* Desvincular con posiciones abiertas: cerrar ahora (en horario) o mantenerlas */}
+                {disconnectPreview && (
+                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-3">
+                    <div className="font-bold text-sm">Hay posiciones abiertas en esta cuenta</div>
+                    <ul className="font-mono space-y-0.5">
+                      {disconnectPreview.open_positions.map((p: any) => (
+                        <li key={p.instrument}>• {p.instrument}: {Number(p.qty)}</li>
+                      ))}
+                    </ul>
+                    {disconnectPreview.can_close_now ? (
+                      <p>
+                        El mercado está abierto. ¿Quieres que la app envíe ahora las órdenes para cerrar todas estas
+                        posiciones antes de desvincular? Si las mantienes, seguirán abiertas en el broker y la app
+                        dejará de gestionarlas.
+                      </p>
+                    ) : (
+                      <p>
+                        {disconnectPreview.close_unavailable_reason} No se pueden cerrar desde la app ahora. Si
+                        desvinculas, estas posiciones seguirán abiertas: ciérralas directamente en tu broker si no
+                        deseas mantenerlas.
+                      </p>
+                    )}
+                    <div className="flex flex-col gap-2">
+                      {disconnectPreview.can_close_now && (
+                        <button
+                          type="button"
+                          disabled={disconnectingBroker}
+                          onClick={() => confirmDisconnectBroker(activeModalPort.id, true)}
+                          className="py-2 px-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg disabled:opacity-50"
+                        >
+                          Cerrar todas las posiciones y desvincular
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={disconnectingBroker}
+                        onClick={() => confirmDisconnectBroker(activeModalPort.id, false)}
+                        className="py-2 px-3 bg-white hover:bg-amber-100 text-amber-900 font-bold rounded-lg border border-amber-300 disabled:opacity-50"
+                      >
+                        {disconnectPreview.can_close_now ? "Desvincular y mantener las posiciones" : "Desvincular de todos modos"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDisconnectPreview(null)}
+                        className="py-1.5 text-slate-muted hover:text-navy font-bold"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Action Buttons in Connected State */}
                 <div className="space-y-2 pt-2">
                   <button
@@ -1272,7 +1402,7 @@ export default function DashboardPage() {
                     className="w-full flex items-center justify-center gap-2 py-2 px-4 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold rounded-xl border border-red-200 transition-all disabled:opacity-50"
                   >
                     <Trash2 className="w-3.5 h-3.5 text-red-600" />
-                    <span>{disconnectingBroker ? "Desvinculando..." : "Desvincular / Eliminar Conexión de Broker"}</span>
+                    <span>{disconnectingBroker ? "Desvinculando..." : "Desvincular Broker (pausa el portafolio)"}</span>
                   </button>
                 </div>
               </div>
