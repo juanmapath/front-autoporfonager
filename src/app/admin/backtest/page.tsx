@@ -28,6 +28,7 @@ import {
   HelpCircle,
 } from "lucide-react";
 import { fetchApi } from "@/lib/api";
+import LeveragePolicyEditor, { LeverageCatalog } from "@/components/LeveragePolicyEditor";
 
 interface StrategySlot {
   strategy_name: string;
@@ -39,13 +40,15 @@ interface Trade {
   exit_date: string;
   entry_price: number;
   exit_price: number;
-  shares: number;
+  shares?: number;
   pnl: number;
   pnl_pct: number;
   leverage?: number;
+  avg_leverage?: number;
   entry_strategy?: string;
   exit_strategy?: string;
   open?: boolean;
+  forced?: boolean;
 }
 
 interface TradeMarker {
@@ -107,7 +110,12 @@ interface BacktestResponse {
     base_leverage: number;
     max_leverage: number;
     use_dynamic_leverage: boolean;
+    leverage_policy?: any;
+    current?: number;
   };
+  margin_calls?: number;
+  margin_interest_paid?: number;
+  resizes?: number;
 }
 
 export default function BacktestLabPage() {
@@ -115,6 +123,7 @@ export default function BacktestLabPage() {
   const [dbStrategies, setDbStrategies] = useState<any[]>([]);
   const [botTypesCatalog, setBotTypesCatalog] = useState<Record<string, any>>({});
   const [strategiesCatalog, setStrategiesCatalog] = useState<Record<string, any>>({});
+  const [leverageCatalog, setLeverageCatalog] = useState<LeverageCatalog | null>(null);
   const [dataLoaded, setDataLoaded] = useState(false);
 
   // Configuration Mode: "db_bot" (Cargar de la BD) | "custom" (Diseñar Ad-Hoc)
@@ -135,7 +144,7 @@ export default function BacktestLabPage() {
   // Leverage Parameters
   const [leverage, setLeverage] = useState<number>(1.0); // Base leverage
   const [maxLeverage, setMaxLeverage] = useState<number>(2.0); // Max leverage
-  const [useDynamicLeverage, setUseDynamicLeverage] = useState<boolean>(true); // Dynamic Walk-Forward toggle
+  const [levPolicyObj, setLevPolicyObj] = useState<any>({ type: "regime_pf" }); // Táctica de apalancamiento (fixed / regime_pf / layered)
 
   // Date Range State
   const todayStr = useMemo(() => new Date().toISOString().split("T")[0], []);
@@ -185,6 +194,7 @@ export default function BacktestLabPage() {
           setDbStrategies(strats);
           setBotTypesCatalog(bTypes);
           setStrategiesCatalog(cat);
+          setLeverageCatalog(data.leverage_catalog || null);
           setDataLoaded(true);
 
           if (strats.length > 0) {
@@ -230,7 +240,8 @@ export default function BacktestLabPage() {
     const params = liveVer?.params || {};
     setLeverage(params.leverage || 1.0);
     setMaxLeverage(params.max_leverage || params.leverage || 2.0);
-    setUseDynamicLeverage(params.use_regimes !== undefined ? params.use_regimes : true);
+    const lp = params.leverage_policy;
+    setLevPolicyObj(lp?.type ? lp : { type: params.use_regimes ? "regime_pf" : "fixed" });
     if (bot.kind === "smart_accumulator") {
       setPeriodicDeposit(params.periodic_deposit !== undefined ? params.periodic_deposit : 500);
       setDepositFrequency(params.deposit_frequency || "monthly");
@@ -274,8 +285,15 @@ export default function BacktestLabPage() {
   const handlePresetChange = (preset: string) => {
     setSelectedPreset(preset);
     const end = new Date();
-    const start = new Date();
+    const endStr = end.toISOString().split("T")[0];
 
+    if (preset === "MAX") {
+      setStartDate("");
+      setEndDate(endStr);
+      return;
+    }
+
+    const start = new Date();
     if (preset === "3M") {
       start.setMonth(start.getMonth() - 3);
     } else if (preset === "6M") {
@@ -288,12 +306,14 @@ export default function BacktestLabPage() {
       start.setFullYear(start.getFullYear() - 3);
     } else if (preset === "5Y") {
       start.setFullYear(start.getFullYear() - 5);
+    } else if (preset === "10Y") {
+      start.setFullYear(start.getFullYear() - 10);
     } else if (preset === "YTD") {
       start.setMonth(0, 1);
     }
 
     setStartDate(start.toISOString().split("T")[0]);
-    setEndDate(end.toISOString().split("T")[0]);
+    setEndDate(endStr);
   };
 
   // Manage Strategy Slots (Add, Remove, Change, Params)
@@ -352,13 +372,16 @@ export default function BacktestLabPage() {
     });
 
     const isAccumulator = botType === "smart_accumulator";
+    const isFullHistory = selectedPreset === "MAX" || !startDate;
     const payload: any = {
-      start_date: startDate,
+      start_date: isFullHistory ? "max" : startDate,
+      full_history: isFullHistory,
       end_date: endDate,
       initial_capital: capital,
       leverage: isAccumulator ? 1.0 : leverage,
       max_leverage: isAccumulator ? 1.0 : maxLeverage,
-      use_dynamic_leverage: isAccumulator ? false : useDynamicLeverage,
+      use_dynamic_leverage: isAccumulator ? false : levPolicyObj?.type === "regime_pf",
+      leverage_policy: isAccumulator ? null : (levPolicyObj?.type ? levPolicyObj : { type: "fixed" }),
       bot_type: botType,
       traded_symbol: tradedSymbol.trim().toUpperCase(),
       signal_symbol: botType === "cross_asset" ? signalSymbol.trim().toUpperCase() : undefined,
@@ -652,16 +675,16 @@ export default function BacktestLabPage() {
             </div>
           </div>
         ) : (
-          <div className="bg-slate-canvas/80 p-4 rounded-xl border border-slate-subtle space-y-3">
+          <div className="bg-slate-canvas/80 p-4 rounded-xl border border-slate-subtle space-y-4">
             <div className="flex items-center justify-between border-b border-slate-subtle pb-2">
               <span className="text-xs font-bold text-navy flex items-center gap-1.5">
                 <Gauge className="w-3.5 h-3.5 text-tech-blue" />
                 <span>Gestión de Apalancamiento y Regímenes de Riesgo</span>
               </span>
-              <span className="text-[10px] text-slate-muted">Walk-Forward Kelly / Profit Factor</span>
+              <span className="text-[10px] text-slate-muted">Paridad con producción (Fijo / Régimen PF / Capas)</span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
               {/* Base Leverage */}
               <div>
                 <label className="text-[11px] font-bold text-navy block mb-1">
@@ -698,24 +721,14 @@ export default function BacktestLabPage() {
                   <option value={4.0}>4.0x</option>
                 </select>
               </div>
+            </div>
 
-              {/* Dynamic Leverage Toggle */}
-              <div className="bg-white p-3 rounded-xl border border-slate-subtle/90 flex items-center justify-between gap-3">
-                <div>
-                  <label className="text-[11px] font-bold text-navy block">
-                    Apalancamiento Dinámico
-                  </label>
-                  <p className="text-[10px] text-slate-muted leading-tight mt-0.5">
-                    Escala hacia el techo si Profit Factor ≥ 1.5, y reduce a 1.0x en drawdowns.
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={useDynamicLeverage}
-                  onChange={(e) => setUseDynamicLeverage(e.target.checked)}
-                  className="w-5 h-5 accent-tech-blue rounded cursor-pointer"
-                />
-              </div>
+            <div className="bg-white p-3.5 rounded-xl border border-slate-subtle/90">
+              <LeveragePolicyEditor
+                catalog={leverageCatalog}
+                value={levPolicyObj}
+                onChange={setLevPolicyObj}
+              />
             </div>
           </div>
         )}
@@ -886,19 +899,29 @@ export default function BacktestLabPage() {
         <div className="pt-2 border-t border-slate-subtle flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
             {/* Presets */}
-            <div className="flex bg-slate-canvas p-1 rounded-xl border border-slate-subtle">
-              {["3M", "6M", "1Y", "2Y", "3Y", "5Y", "YTD"].map((p) => (
+            <div className="flex flex-wrap bg-slate-canvas p-1 rounded-xl border border-slate-subtle">
+              {[
+                { key: "3M", label: "3M" },
+                { key: "6M", label: "6M" },
+                { key: "1Y", label: "1Y" },
+                { key: "2Y", label: "2Y" },
+                { key: "3Y", label: "3Y" },
+                { key: "5Y", label: "5Y" },
+                { key: "10Y", label: "10Y" },
+                { key: "MAX", label: "Histórico" },
+                { key: "YTD", label: "YTD" },
+              ].map((p) => (
                 <button
-                  key={p}
+                  key={p.key}
                   type="button"
-                  onClick={() => handlePresetChange(p)}
+                  onClick={() => handlePresetChange(p.key)}
                   className={`px-3 py-1.5 text-[11px] font-bold rounded-lg transition-all ${
-                    selectedPreset === p
+                    selectedPreset === p.key
                       ? "bg-navy text-white shadow-sm"
                       : "text-slate-muted hover:text-navy hover:bg-white"
                   }`}
                 >
-                  {p}
+                  {p.label}
                 </button>
               ))}
             </div>
@@ -906,22 +929,30 @@ export default function BacktestLabPage() {
             {/* Custom Dates */}
             <div className="flex items-center gap-2 text-xs text-slate-muted">
               <Calendar className="w-3.5 h-3.5 text-tech-blue" />
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => {
-                  setStartDate(e.target.value);
-                  setSelectedPreset("CUSTOM");
-                }}
-                className="bg-slate-canvas border border-slate-subtle rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-navy"
-              />
+              {selectedPreset === "MAX" ? (
+                <span className="bg-tech-blue-light border border-tech-blue/30 text-tech-blue rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold">
+                  Inicio histórico
+                </span>
+              ) : (
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    setStartDate(e.target.value);
+                    setSelectedPreset("CUSTOM");
+                  }}
+                  className="bg-slate-canvas border border-slate-subtle rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-navy"
+                />
+              )}
               <span>hasta</span>
               <input
                 type="date"
                 value={endDate}
                 onChange={(e) => {
                   setEndDate(e.target.value);
-                  setSelectedPreset("CUSTOM");
+                  if (selectedPreset !== "MAX") {
+                    setSelectedPreset("CUSTOM");
+                  }
                 }}
                 className="bg-slate-canvas border border-slate-subtle rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-navy"
               />
@@ -977,9 +1008,17 @@ export default function BacktestLabPage() {
                       <span className="bg-tech-blue/30 text-tech-blue-light text-[10px] px-2 py-0.5 rounded-full font-bold border border-tech-blue/40">
                         SMART ACCUMULATOR (DCA)
                       </span>
-                    ) : result.applied_leverage?.use_dynamic_leverage ? (
+                    ) : result.applied_leverage?.leverage_policy?.type === "layered" ? (
                       <span className="bg-tech-blue/30 text-tech-blue-light text-[10px] px-2 py-0.5 rounded-full font-bold border border-tech-blue/40">
-                        DYNAMIC LEVERAGE {result.applied_leverage.base_leverage}x → {result.applied_leverage.max_leverage}x
+                        CAPAS COMBINABLES {result.applied_leverage.base_leverage}x → {result.applied_leverage.max_leverage}x
+                      </span>
+                    ) : result.applied_leverage?.leverage_policy?.type === "regime_pf" || result.applied_leverage?.use_dynamic_leverage ? (
+                      <span className="bg-tech-blue/30 text-tech-blue-light text-[10px] px-2 py-0.5 rounded-full font-bold border border-tech-blue/40">
+                        PF POR RÉGIMEN {result.applied_leverage.base_leverage}x → {result.applied_leverage.max_leverage}x
+                      </span>
+                    ) : result.applied_leverage ? (
+                      <span className="bg-white/10 text-slate-200 text-[10px] px-2 py-0.5 rounded-full font-bold border border-white/20">
+                        APALANCAMIENTO FIJO {result.applied_leverage.base_leverage}x
                       </span>
                     ) : null}
                   </div>
@@ -1027,6 +1066,25 @@ export default function BacktestLabPage() {
                             ${Number(result.metrics.cash_remaining).toLocaleString()}
                           </strong>
                         </span>
+                      </>
+                    )}
+                    {!isAcc && result.margin_interest_paid !== undefined && (
+                      <>
+                        <span>•</span>
+                        <span>
+                          Interés Margen:{" "}
+                          <strong className="text-amber-200 font-mono">
+                            ${Number(result.margin_interest_paid).toLocaleString()}
+                          </strong>
+                        </span>
+                        {result.margin_calls !== undefined && result.margin_calls > 0 && (
+                          <>
+                            <span>•</span>
+                            <span className="text-red-300 font-bold">
+                              Margin Calls: {result.margin_calls}
+                            </span>
+                          </>
+                        )}
                       </>
                     )}
                   </div>
@@ -1498,9 +1556,14 @@ export default function BacktestLabPage() {
                           <td className="py-2.5 px-3 text-center">
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
                               {trade.leverage || 1.0}x
+                              {trade.avg_leverage !== undefined && trade.avg_leverage !== trade.leverage
+                                ? ` (avg ${trade.avg_leverage}x)`
+                                : ""}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-slate-700">{trade.shares}</td>
+                          <td className="py-2.5 px-3 text-slate-700">
+                            {trade.shares !== undefined ? trade.shares : "—"}
+                          </td>
                           <td
                             className={`py-2.5 px-3 text-right font-bold ${
                               isWin ? "text-emerald-700" : "text-red-600"
