@@ -23,6 +23,8 @@ import {
   Trash2,
   TrendingUp,
   TrendingDown,
+  Play,
+  Pause,
 } from "lucide-react";
 import { fetchApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -100,6 +102,8 @@ export default function DashboardPage() {
   const [disconnectingBroker, setDisconnectingBroker] = useState(false);
   const [disconnectPreview, setDisconnectPreview] = useState<any>(null);
   const [modalSuccessMsg, setModalSuccessMsg] = useState<string | null>(null);
+  const [togglingTrading, setTogglingTrading] = useState(false);
+  const [tradingStatusError, setTradingStatusError] = useState<string | null>(null);
 
   const [brokerLabel, setBrokerLabel] = useState("Alpaca");
   const [displayName, setDisplayName] = useState("");
@@ -369,6 +373,35 @@ export default function DashboardPage() {
     }
   };
 
+  const handleSetTradingState = async (portfolio: any, nextEnabled: boolean, useLocalSimulator = false) => {
+    setTradingStatusError(null);
+    const needsLocalConfirm =
+      nextEnabled && portfolio.kind === "paper" && !portfolio.primary_broker && portfolio.has_disconnected_broker;
+
+    if (needsLocalConfirm) {
+      const ok = window.confirm(
+        "Este portafolio tenía un broker desvinculado. ¿Deseas reanudarlo para operar en el simulador contable local usando precios de mercado? Se conservará el historial previo."
+      );
+      if (!ok) return;
+    }
+
+    setTogglingTrading(true);
+    try {
+      await fetchApi(`/portfolios/${portfolio.id}/trading-state/`, {
+        method: "POST",
+        body: JSON.stringify({
+          trading_enabled: nextEnabled,
+          use_local_simulator: useLocalSimulator || needsLocalConfirm,
+        }),
+      });
+      await loadPortfolios();
+    } catch (err: any) {
+      setTradingStatusError(err.message || "No se pudo actualizar el estado de trading.");
+    } finally {
+      setTogglingTrading(false);
+    }
+  };
+
   if (authLoading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
@@ -510,6 +543,49 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {/* Initial Loading Skeleton */}
+      {loading && portfolios.length === 0 && (
+        <div className="space-y-6 animate-pulse">
+          <div className="flex items-center justify-end">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-slate-subtle text-xs font-semibold text-slate-muted shadow-card-subtle">
+              <span className="w-3 h-3 rounded-full border-2 border-tech-blue/30 border-t-tech-blue animate-spin" />
+              <span>Cargando portafolios...</span>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="lg:col-span-2 bg-white border border-slate-subtle p-5 rounded-2xl shadow-card-subtle space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="h-4 w-48 bg-slate-200 rounded" />
+                <div className="h-8 w-32 bg-slate-200 rounded-xl" />
+              </div>
+              <div className="flex gap-2">
+                <div className="h-9 w-28 bg-slate-100 rounded-xl" />
+                <div className="h-9 w-28 bg-slate-100 rounded-xl" />
+                <div className="h-9 w-28 bg-slate-100 rounded-xl" />
+              </div>
+            </div>
+            <div className="bg-white border border-slate-subtle p-5 rounded-2xl shadow-card-subtle space-y-3">
+              <div className="h-4 w-32 bg-slate-200 rounded" />
+              <div className="h-8 w-40 bg-slate-200 rounded-lg" />
+              <div className="h-3 w-28 bg-slate-100 rounded" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="h-72 bg-white border border-slate-subtle rounded-2xl p-6 shadow-card-subtle space-y-4">
+              <div className="h-5 w-40 bg-slate-200 rounded" />
+              <div className="h-12 w-full bg-slate-100 rounded-xl" />
+              <div className="h-12 w-full bg-slate-100 rounded-xl" />
+            </div>
+            <div className="lg:col-span-2 h-72 bg-white border border-slate-subtle rounded-2xl p-6 shadow-card-subtle space-y-4">
+              <div className="h-5 w-48 bg-slate-200 rounded" />
+              <div className="h-10 w-full bg-slate-100 rounded-xl" />
+              <div className="h-10 w-full bg-slate-100 rounded-xl" />
+              <div className="h-10 w-full bg-slate-100 rounded-xl" />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Empty State when no portfolios exist */}
       {portfolios.length === 0 && !loading && (
         <div className="p-12 text-center bg-white border border-slate-subtle rounded-2xl shadow-card-subtle space-y-4">
@@ -553,6 +629,35 @@ export default function DashboardPage() {
                     <span className={`w-1.5 h-1.5 rounded-full ${activePort.trading_enabled ? "bg-emerald-success animate-pulse" : "bg-amber-500"}`} />
                     {activePort.trading_enabled ? "Trading activo" : "Trading pausado"}
                   </span>
+                  {(activePort.trading_enabled || activePort.kind === "paper" || primaryBroker) && (
+                    <button
+                      onClick={() =>
+                        handleSetTradingState(
+                          activePort,
+                          !activePort.trading_enabled,
+                          Boolean(!activePort.trading_enabled && activePort.has_disconnected_broker)
+                        )
+                      }
+                      disabled={togglingTrading}
+                      className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold transition-all disabled:opacity-50 ${
+                        activePort.trading_enabled
+                          ? "bg-slate-100 hover:bg-amber-100 text-slate-700 hover:text-amber-800 border border-slate-200"
+                          : "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                      }`}
+                    >
+                      {activePort.trading_enabled ? (
+                        <>
+                          <Pause className="w-2.5 h-2.5" />
+                          <span>{togglingTrading ? "Pausando..." : "Pausar"}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-2.5 h-2.5" />
+                          <span>{togglingTrading ? "Reanudando..." : "Reanudar"}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                   <span
                     className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${
                       activePort.kind === "live"
@@ -571,6 +676,11 @@ export default function DashboardPage() {
                   <span>Nuevo Portafolio</span>
                 </button>
               </div>
+              {tradingStatusError && (
+                <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">
+                  {tradingStatusError}
+                </div>
+              )}
 
               {/* Portfolio Switcher Pills */}
               <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-0.5">
@@ -792,13 +902,43 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   <div className="p-4 bg-slate-canvas rounded-xl text-xs text-slate-muted border border-dashed border-slate-subtle space-y-2">
-                    <span className="font-bold text-navy block">Sin broker externo vinculado</span>
+                    <span className="font-bold text-navy block">
+                      {activePort.kind === "paper"
+                        ? !activePort.trading_enabled && activePort.has_disconnected_broker
+                          ? "Broker desvinculado · Portafolio pausado"
+                          : !activePort.trading_enabled
+                          ? "Simulador contable local pausado"
+                          : "Sin broker externo vinculado"
+                        : "Sin broker externo vinculado"}
+                    </span>
                     <p className="text-[11px] text-slate-muted">
                       {activePort.kind === "paper"
-                        ? "Simulador contable local activo. Puedes vincular Alpaca Paper Trading para operar en sandbox real."
+                        ? !activePort.trading_enabled && activePort.has_disconnected_broker
+                          ? "El portafolio está pausado porque se desvinculó su broker anterior. Puedes volver a vincular Alpaca o reanudarlo en el simulador contable local con precios de mercado."
+                          : !activePort.trading_enabled
+                          ? "El trading está pausado. Reanúdalo para ejecutar las estrategias con precios de mercado locales, o vincula Alpaca Paper Trading."
+                          : "Simulador contable local activo: las estrategias se ejecutan automáticamente con precios de mercado. Puedes vincular Alpaca Paper Trading para operar en sandbox real."
                         : "Vincula tu cuenta API de Alpaca Live para ejecutar órdenes con dinero real."}
                     </p>
-                    <div className="pt-1">
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      {activePort.kind === "paper" && !activePort.trading_enabled && (
+                        <button
+                          onClick={() =>
+                            handleSetTradingState(activePort, true, Boolean(activePort.has_disconnected_broker))
+                          }
+                          disabled={togglingTrading}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm disabled:opacity-50"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>
+                            {togglingTrading
+                              ? "Reanudando..."
+                              : activePort.has_disconnected_broker
+                              ? "Reanudar en Simulador Local"
+                              : "Reanudar Simulador Local"}
+                          </span>
+                        </button>
+                      )}
                       <button
                         onClick={() => handleOpenBrokerModal(activePort)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-navy text-white text-xs font-bold rounded-lg shadow-sm"

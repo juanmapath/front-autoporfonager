@@ -3,6 +3,7 @@ import { Plus_Jakarta_Sans, Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
 import Navbar from "@/components/navbar";
+import NavigationProgress from "@/components/NavigationProgress";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -40,6 +41,7 @@ export default function RootLayout({
     >
       <body className="min-h-screen bg-slate-canvas text-navy font-sans antialiased flex flex-col selection:bg-tech-blue/20 selection:text-navy">
         <AuthProvider>
+          <NavigationProgress />
           <Navbar />
           <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
             {children}

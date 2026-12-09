@@ -1,13 +1,25 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { User as UserIcon, LogOut, LogIn, Layers, FlaskConical, Home } from "lucide-react";
+import { User as UserIcon, LogOut, LogIn, Layers, FlaskConical, Home, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 
 export default function Navbar() {
   const pathname = usePathname();
   const { user, isAuthenticated, logout } = useAuth();
+  const [pendingPath, setPendingPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingPath(null);
+  }, [pathname]);
+
+  const handleNavClick = (targetPath: string) => {
+    if (targetPath !== pathname) {
+      setPendingPath(targetPath);
+    }
+  };
 
   const isAuthPage = pathname === "/login" || pathname === "/register";
 
@@ -33,35 +45,52 @@ export default function Navbar() {
             <nav className="hidden md:flex items-center gap-1.5 text-xs font-semibold">
               <Link
                 href="/"
+                onClick={() => handleNavClick("/")}
                 className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
                   pathname === "/"
                     ? "bg-navy text-white font-bold shadow-sm"
+                    : pendingPath === "/"
+                    ? "bg-tech-blue/10 text-tech-blue font-bold"
                     : "text-slate-muted hover:text-navy hover:bg-slate-50"
                 }`}
               >
-                <Home className="w-3.5 h-3.5" />
+                {pendingPath === "/" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Home className="w-3.5 h-3.5" />}
                 <span>Home</span>
               </Link>
               <Link
                 href="/admin/strategies"
+                onClick={() => handleNavClick("/admin/strategies")}
                 className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
                   pathname === "/admin/strategies"
                     ? "bg-navy text-white font-bold shadow-sm"
+                    : pendingPath === "/admin/strategies"
+                    ? "bg-tech-blue/10 text-tech-blue font-bold"
                     : "text-slate-muted hover:text-navy hover:bg-slate-50"
                 }`}
               >
-                <Layers className="w-3.5 h-3.5" />
+                {pendingPath === "/admin/strategies" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Layers className="w-3.5 h-3.5" />
+                )}
                 <span>Estrategias / Bots</span>
               </Link>
               <Link
                 href="/admin/backtest"
+                onClick={() => handleNavClick("/admin/backtest")}
                 className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
                   pathname === "/admin/backtest"
                     ? "bg-navy text-white font-bold shadow-sm"
+                    : pendingPath === "/admin/backtest"
+                    ? "bg-tech-blue/10 text-tech-blue font-bold"
                     : "text-slate-muted hover:text-navy hover:bg-slate-50"
                 }`}
               >
-                <FlaskConical className="w-3.5 h-3.5" />
+                {pendingPath === "/admin/backtest" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FlaskConical className="w-3.5 h-3.5" />
+                )}
                 <span>Backtest Lab</span>
               </Link>
             </nav>

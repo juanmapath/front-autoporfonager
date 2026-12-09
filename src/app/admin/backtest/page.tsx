@@ -207,6 +207,8 @@ export default function BacktestLabPage() {
       })
       .catch((err) => {
         console.error("Error cargando estrategias:", err);
+        setError(err?.message || "No se pudo cargar el catálogo de estrategias. Verifica la conexión con el servidor.");
+        setDataLoaded(true);
       });
   }, []);
 
@@ -554,29 +556,42 @@ export default function BacktestLabPage() {
           {mode === "db_bot" ? (
             <div className="md:col-span-2">
               <label className="text-xs text-navy font-bold block mb-1.5 flex items-center justify-between">
-                <span>Seleccionar Bot de la Base de Datos ({dbStrategies.length} disponibles)</span>
-                {selectedBotId && (
+                <span>
+                  {!dataLoaded
+                    ? "Cargando bots del sistema..."
+                    : `Seleccionar Bot de la Base de Datos (${dbStrategies.length} disponibles)`}
+                </span>
+                {!dataLoaded ? (
+                  <span className="inline-flex items-center gap-1.5 text-[10px] text-tech-blue font-semibold">
+                    <span className="w-2.5 h-2.5 rounded-full border-2 border-tech-blue/30 border-t-tech-blue animate-spin" />
+                    Cargando...
+                  </span>
+                ) : selectedBotId ? (
                   <span className="text-[10px] text-tech-blue font-semibold">
                     {dbStrategies.find((b) => b.id === selectedBotId)?.family}
                   </span>
-                )}
+                ) : null}
               </label>
-              <select
-                value={selectedBotId || ""}
-                onChange={(e) => handleSelectBot(Number(e.target.value))}
-                className="w-full bg-slate-canvas border border-slate-subtle text-navy rounded-xl p-3 text-xs font-semibold focus:outline-none focus:border-tech-blue focus:ring-2 focus:ring-tech-blue/10"
-              >
-                {dbStrategies.map((strat) => {
-                  const sym =
-                    strat.live_version?.instruments?.find((i: any) => i.role === "traded")?.symbol ||
-                    "ASSET";
-                  return (
-                    <option key={strat.id} value={strat.id}>
-                      {strat.name} ({sym}) — {strat.kind} [{strat.is_active ? "ACTIVO" : "PAUSADO"}]
-                    </option>
-                  );
-                })}
-              </select>
+              {!dataLoaded ? (
+                <div className="w-full h-[42px] bg-slate-100 border border-slate-subtle rounded-xl animate-pulse" />
+              ) : (
+                <select
+                  value={selectedBotId || ""}
+                  onChange={(e) => handleSelectBot(Number(e.target.value))}
+                  className="w-full bg-slate-canvas border border-slate-subtle text-navy rounded-xl p-3 text-xs font-semibold focus:outline-none focus:border-tech-blue focus:ring-2 focus:ring-tech-blue/10"
+                >
+                  {dbStrategies.map((strat) => {
+                    const sym =
+                      strat.live_version?.instruments?.find((i: any) => i.role === "traded")?.symbol ||
+                      "ASSET";
+                    return (
+                      <option key={strat.id} value={strat.id}>
+                        {strat.name} ({sym}) — {strat.kind} [{strat.is_active ? "ACTIVO" : "PAUSADO"}]
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
             </div>
           ) : (
             <div className="md:col-span-2">
@@ -684,23 +699,24 @@ export default function BacktestLabPage() {
               <span className="text-[10px] text-slate-muted">Paridad con producción (Fijo / Régimen PF / Capas)</span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
               {/* Base Leverage */}
               <div>
                 <label className="text-[11px] font-bold text-navy block mb-1">
                   Apalancamiento Base
                 </label>
-                <select
+                <input
+                  type="number"
+                  step="0.01"
+                  min="1.0"
+                  max="5.0"
                   value={leverage}
-                  onChange={(e) => setLeverage(parseFloat(e.target.value))}
-                  className="w-full bg-white border border-slate-subtle text-navy font-bold text-xs rounded-xl p-2.5 focus:outline-none focus:border-tech-blue"
-                >
-                  <option value={1.0}>1.0x (Spot sin deuda)</option>
-                  <option value={1.25}>1.25x</option>
-                  <option value={1.5}>1.5x (Margen moderado)</option>
-                  <option value={2.0}>2.0x (Margen 2x)</option>
-                  <option value={3.0}>3.0x (Apalancamiento alto)</option>
-                </select>
+                  onChange={(e) => setLeverage(parseFloat(e.target.value) || 1.0)}
+                  className="w-full bg-white border border-slate-subtle text-navy font-mono font-bold text-xs rounded-xl p-2.5 focus:outline-none focus:border-tech-blue"
+                />
+                <span className="text-[10px] text-slate-muted block mt-1">
+                  1.0x = spot sin deuda · admite decimales (ej. 1.25, 1.5, 2.2)
+                </span>
               </div>
 
               {/* Max Leverage */}
@@ -708,18 +724,18 @@ export default function BacktestLabPage() {
                 <label className="text-[11px] font-bold text-navy block mb-1">
                   Apalancamiento Máximo (Techo)
                 </label>
-                <select
+                <input
+                  type="number"
+                  step="0.01"
+                  min="1.0"
+                  max="10.0"
                   value={maxLeverage}
-                  onChange={(e) => setMaxLeverage(parseFloat(e.target.value))}
-                  className="w-full bg-white border border-slate-subtle text-navy font-bold text-xs rounded-xl p-2.5 focus:outline-none focus:border-tech-blue"
-                >
-                  <option value={1.0}>1.0x (Sin techo extra)</option>
-                  <option value={1.5}>1.5x</option>
-                  <option value={2.0}>2.0x</option>
-                  <option value={2.5}>2.5x</option>
-                  <option value={3.0}>3.0x</option>
-                  <option value={4.0}>4.0x</option>
-                </select>
+                  onChange={(e) => setMaxLeverage(parseFloat(e.target.value) || 1.0)}
+                  className="w-full bg-white border border-slate-subtle text-navy font-mono font-bold text-xs rounded-xl p-2.5 focus:outline-none focus:border-tech-blue"
+                />
+                <span className="text-[10px] text-slate-muted block mt-1">
+                  Tope superior para políticas dinámicas (1.0x – 10.0x)
+                </span>
               </div>
             </div>
 

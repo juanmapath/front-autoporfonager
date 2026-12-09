@@ -36,10 +36,13 @@ const REBALANCE_HINTS: Record<string, string> = {
 
 export default function AdminStrategiesPage() {
   const [strategies, setStrategies] = useState<any[]>([]);
+  const [loadingStrategies, setLoadingStrategies] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [botTypes, setBotTypes] = useState<Record<string, any>>({});
   const [strategiesCatalog, setStrategiesCatalog] = useState<Record<string, any>>({});
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBot, setEditingBot] = useState<any | null>(null);
+  const [showAdvancedRebalance, setShowAdvancedRebalance] = useState<boolean>(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,28 +116,37 @@ export default function AdminStrategiesPage() {
   };
 
   const loadStrategiesData = () => {
-    fetchApi("/ops/strategies/").then((data) => {
-      if (data) {
-        const cat = data.strategies_catalog || {};
-        setStrategies(data.strategies || []);
-        setBotTypes(data.bot_types || {});
-        setLeverageCatalog(data.leverage_catalog || null);
-        setStrategiesCatalog(cat);
-        setMetricsCatalog(data.metrics_catalog || []);
+    setLoadingStrategies(true);
+    setLoadError(null);
+    fetchApi("/ops/strategies/")
+      .then((data) => {
+        if (data) {
+          const cat = data.strategies_catalog || {};
+          setStrategies(data.strategies || []);
+          setBotTypes(data.bot_types || {});
+          setLeverageCatalog(data.leverage_catalog || null);
+          setStrategiesCatalog(cat);
+          setMetricsCatalog(data.metrics_catalog || []);
 
-        const keys = buildableKeys(cat);
-        if (keys.length > 0) {
-          const firstKey = keys[0];
-          const def = cat[firstKey];
-          const defParams: Record<string, number> = {};
-          def?.parameters?.forEach((p: any) => {
-            defParams[p.name] = p.default;
-          });
-          setRankedSubStrategy((prev) => prev || firstKey);
-          setRankedSubParams((prev) => (Object.keys(prev).length > 0 ? prev : defParams));
+          const keys = buildableKeys(cat);
+          if (keys.length > 0) {
+            const firstKey = keys[0];
+            const def = cat[firstKey];
+            const defParams: Record<string, number> = {};
+            def?.parameters?.forEach((p: any) => {
+              defParams[p.name] = p.default;
+            });
+            setRankedSubStrategy((prev) => prev || firstKey);
+            setRankedSubParams((prev) => (Object.keys(prev).length > 0 ? prev : defParams));
+          }
         }
-      }
-    });
+      })
+      .catch((err: any) => {
+        setLoadError(err?.message || "No se pudieron cargar las estrategias. Verifica la conexión con el servidor.");
+      })
+      .finally(() => {
+        setLoadingStrategies(false);
+      });
   };
 
   const resetFormToCreate = () => {
@@ -148,9 +160,10 @@ export default function AdminStrategiesPage() {
     setMaxLeverage(1.0);
     setUseRegimes(true);
     setLevPolicyObj({ type: "regime_pf" });
-    setRebalanceFreq("inherit");
+    setRebalanceFreq("never");
     setRebalanceTolPct("");
     setRebalanceMode("inherit");
+    setShowAdvancedRebalance(false);
 
     const stratKeys = buildableKeys();
     if (stratKeys.length > 0) {
@@ -190,13 +203,18 @@ export default function AdminStrategiesPage() {
     setUseRegimes(params.use_regimes || false);
     const lp = params.leverage_policy;
     setLevPolicyObj(lp?.type ? lp : { type: params.use_regimes ? "regime_pf" : "fixed" });
-    setRebalanceFreq(params.rebalance_frequency || "inherit");
+    setRebalanceFreq(params.rebalance_frequency || (strat.kind === "ranked_allocation" ? "inherit" : "never"));
     setRebalanceTolPct(
       params.rebalance_tolerance !== undefined && params.rebalance_tolerance !== null
         ? String(Math.round(Number(params.rebalance_tolerance) * 10000) / 100)
         : ""
     );
     setRebalanceMode(params.rebalance_tolerance_mode || "inherit");
+    const hasCustomRebalance =
+      (params.rebalance_frequency && params.rebalance_frequency !== "never") ||
+      (params.rebalance_tolerance !== undefined && params.rebalance_tolerance !== null) ||
+      Boolean(params.rebalance_tolerance_mode);
+    setShowAdvancedRebalance(strat.kind !== "ranked_allocation" && Boolean(hasCustomRebalance));
 
     // Populate Ranked Allocation state if applicable
     if (strat.kind === "ranked_allocation") {
@@ -359,6 +377,10 @@ export default function AdminStrategiesPage() {
       };
     });
 
+    const isRanked = botType === "ranked_allocation";
+    const isAccumulator = botType === "smart_accumulator";
+    const includeRebalance = isRanked || (!isAccumulator && showAdvancedRebalance);
+
     const payload: any = {
       name: botName,
       family: botFamily,
@@ -368,9 +390,17 @@ export default function AdminStrategiesPage() {
       max_leverage: maxLeverage,
       use_regimes: levPolicyObj?.type === "regime_pf",
       leverage_policy: levPolicyObj?.type && levPolicyObj.type !== "fixed" ? levPolicyObj : null,
-      rebalance_frequency: rebalanceFreq === "inherit" ? null : rebalanceFreq,
-      rebalance_tolerance: rebalanceTolPct.trim() === "" ? null : Number((parseFloat(rebalanceTolPct) / 100).toFixed(4)),
-      rebalance_tolerance_mode: rebalanceMode === "inherit" ? null : rebalanceMode,
+      rebalance_frequency: isAccumulator
+        ? null
+        : includeRebalance
+        ? rebalanceFreq === "inherit"
+          ? null
+          : rebalanceFreq
+        : "never",
+      rebalance_tolerance: includeRebalance && rebalanceTolPct.trim() !== ""
+        ? Number((parseFloat(rebalanceTolPct) / 100).toFixed(4))
+        : null,
+      rebalance_tolerance_mode: includeRebalance && rebalanceMode !== "inherit" ? rebalanceMode : null,
     };
 
     if (botType === "ranked_allocation") {
@@ -510,6 +540,49 @@ export default function AdminStrategiesPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-subtle">
+              {loadingStrategies && strategies.length === 0 ? (
+                Array.from({ length: 4 }).map((_, idx) => (
+                  <tr key={`skeleton-${idx}`} className="animate-pulse">
+                    <td className="p-4">
+                      <div className="h-4 w-36 bg-slate-200 rounded mb-1.5" />
+                      <div className="h-3 w-24 bg-slate-100 rounded" />
+                    </td>
+                    <td className="p-4">
+                      <div className="h-6 w-28 bg-slate-200 rounded-lg" />
+                    </td>
+                    <td className="p-4">
+                      <div className="h-5 w-16 bg-slate-200 rounded" />
+                    </td>
+                    <td className="p-4">
+                      <div className="h-5 w-32 bg-slate-200 rounded" />
+                    </td>
+                    <td className="p-4">
+                      <div className="h-6 w-20 bg-slate-200 rounded-full" />
+                    </td>
+                    <td className="p-4 text-right">
+                      <div className="h-7 w-24 bg-slate-200 rounded-lg ml-auto" />
+                    </td>
+                  </tr>
+                ))
+              ) : loadError && strategies.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center space-y-3">
+                    <div className="inline-flex items-center gap-2 text-red-700 bg-red-50 border border-red-200 px-4 py-2 rounded-xl text-xs font-bold">
+                      <AlertCircle className="w-4 h-4" />
+                      <span>{loadError}</span>
+                    </div>
+                    <div>
+                      <button
+                        onClick={loadStrategiesData}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-navy hover:bg-navy-hover text-white rounded-xl text-xs font-bold"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Reintentar</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ) : null}
               {strategies.map((strat) => {
                 const liveVer = strat.live_version;
                 const instruments = liveVer?.instruments || [];
@@ -1391,60 +1464,119 @@ export default function AdminStrategiesPage() {
               )}
 
                 {/* Rebalanceo del bot (nivel 2: capital entre los activos del bot) */}
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-subtle space-y-3">
-                  <div>
-                    <span className="text-xs font-bold text-navy block">Rebalanceo del bot</span>
-                    <span className="text-[10px] text-slate-muted block">
-                      Cada cuánto se redimensionan los activos del bot dentro de su capital. Las entradas y salidas por señal se ejecutan siempre.
-                      {botType === "ranked_allocation" && " En bots de ranking también define cuándo se recalcula el ranking."}
-                    </span>
+                {botType === "ranked_allocation" ? (
+                  <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-subtle space-y-3">
+                    <div>
+                      <span className="text-xs font-bold text-navy block">Rebalanceo del bot y recálculo de ranking</span>
+                      <span className="text-[10px] text-slate-muted block">
+                        Define cada cuánto se recalcula el ranking y se redistribuye el capital entre los activos seleccionados. Las entradas y salidas por señal se ejecutan siempre.
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-[11px] text-navy font-bold block mb-1">Frecuencia</label>
+                        <select
+                          value={rebalanceFreq}
+                          onChange={(e) => setRebalanceFreq(e.target.value)}
+                          className="w-full bg-white border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-tech-blue"
+                        >
+                          <option value="inherit">Heredar del portafolio</option>
+                          <option value="daily">Diaria</option>
+                          <option value="weekly">Semanal</option>
+                          <option value="monthly">Mensual</option>
+                          <option value="quarterly">Trimestral</option>
+                          <option value="quarterly_earnings">Trimestral post-reportes (feb/may/ago/nov)</option>
+                          <option value="never">Nunca (solo por señal)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-navy font-bold block mb-1">Tolerancia (%)</label>
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          placeholder="Heredar"
+                          value={rebalanceTolPct}
+                          onChange={(e) => setRebalanceTolPct(e.target.value)}
+                          className="w-full bg-white border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-mono font-bold focus:outline-none focus:border-tech-blue"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-navy font-bold block mb-1">Modo de desviación</label>
+                        <select
+                          value={rebalanceMode}
+                          onChange={(e) => setRebalanceMode(e.target.value)}
+                          className="w-full bg-white border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-tech-blue"
+                        >
+                          <option value="inherit">Heredar del portafolio</option>
+                          <option value="relative">Relativa (% de la meta de cada activo)</option>
+                          <option value="absolute">Absoluta (puntos del portafolio)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-slate-muted">
+                      Recomendado: {REBALANCE_HINTS[botType] || REBALANCE_HINTS.default}
+                    </p>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="text-[11px] text-navy font-bold block mb-1">Frecuencia</label>
-                      <select
-                        value={rebalanceFreq}
-                        onChange={(e) => setRebalanceFreq(e.target.value)}
-                        className="w-full bg-white border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-tech-blue"
+                ) : botType !== "smart_accumulator" ? (
+                  <div className="bg-slate-50/70 p-3 rounded-xl border border-slate-subtle/80 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11px] text-slate-muted">
+                        <span className="font-bold text-navy">Sin rebalanceo interno entre activos:</span> este bot opera un solo activo; las entradas/salidas por señal y el rebalanceo del portafolio se ejecutan siempre.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedRebalance((v) => !v)}
+                        className="text-[11px] font-bold text-tech-blue hover:underline flex-shrink-0"
                       >
-                        <option value="inherit">Heredar del portafolio</option>
-                        <option value="daily">Diaria</option>
-                        <option value="weekly">Semanal</option>
-                        <option value="monthly">Mensual</option>
-                        <option value="quarterly">Trimestral</option>
-                        <option value="quarterly_earnings">Trimestral post-reportes (feb/may/ago/nov)</option>
-                        <option value="never">Nunca (solo por señal)</option>
-                      </select>
+                        {showAdvancedRebalance ? "Ocultar avanzado" : "Avanzado"}
+                      </button>
                     </div>
-                    <div>
-                      <label className="text-[11px] text-navy font-bold block mb-1">Tolerancia (%)</label>
-                      <input
-                        type="number"
-                        step="1"
-                        min="0"
-                        placeholder="Heredar"
-                        value={rebalanceTolPct}
-                        onChange={(e) => setRebalanceTolPct(e.target.value)}
-                        className="w-full bg-white border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-mono font-bold focus:outline-none focus:border-tech-blue"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-navy font-bold block mb-1">Modo de desviación</label>
-                      <select
-                        value={rebalanceMode}
-                        onChange={(e) => setRebalanceMode(e.target.value)}
-                        className="w-full bg-white border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-tech-blue"
-                      >
-                        <option value="inherit">Heredar del portafolio</option>
-                        <option value="relative">Relativa (% de la meta de cada activo)</option>
-                        <option value="absolute">Absoluta (puntos del portafolio)</option>
-                      </select>
-                    </div>
+                    {showAdvancedRebalance && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-subtle">
+                        <div>
+                          <label className="text-[11px] text-navy font-bold block mb-1">Frecuencia</label>
+                          <select
+                            value={rebalanceFreq}
+                            onChange={(e) => setRebalanceFreq(e.target.value)}
+                            className="w-full bg-white border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-tech-blue"
+                          >
+                            <option value="never">Nunca (solo por señal)</option>
+                            <option value="inherit">Heredar del portafolio</option>
+                            <option value="daily">Diaria</option>
+                            <option value="weekly">Semanal</option>
+                            <option value="monthly">Mensual</option>
+                            <option value="quarterly">Trimestral</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-navy font-bold block mb-1">Tolerancia (%)</label>
+                          <input
+                            type="number"
+                            step="1"
+                            min="0"
+                            placeholder="Heredar"
+                            value={rebalanceTolPct}
+                            onChange={(e) => setRebalanceTolPct(e.target.value)}
+                            className="w-full bg-white border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-mono font-bold focus:outline-none focus:border-tech-blue"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-navy font-bold block mb-1">Modo de desviación</label>
+                          <select
+                            value={rebalanceMode}
+                            onChange={(e) => setRebalanceMode(e.target.value)}
+                            className="w-full bg-white border border-slate-subtle text-navy rounded-xl p-2.5 text-xs font-bold focus:outline-none focus:border-tech-blue"
+                          >
+                            <option value="inherit">Heredar del portafolio</option>
+                            <option value="relative">Relativa (% de la meta)</option>
+                            <option value="absolute">Absoluta (puntos del portafolio)</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <p className="text-[10px] text-slate-muted">
-                    Recomendado: {REBALANCE_HINTS[botType] || REBALANCE_HINTS.default}
-                  </p>
-                </div>
+                ) : null}
 
                 {/* Leverage & Macro Settings */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
@@ -1452,7 +1584,7 @@ export default function AdminStrategiesPage() {
                     <label className="text-[11px] text-navy font-bold block mb-1">Apalancamiento Base</label>
                     <input
                       type="number"
-                      step="0.1"
+                      step="0.01"
                       min="1.0"
                       max="5.0"
                       value={leverage}
@@ -1464,7 +1596,7 @@ export default function AdminStrategiesPage() {
                     <label className="text-[11px] text-navy font-bold block mb-1">Apalancamiento Máximo</label>
                     <input
                       type="number"
-                      step="0.1"
+                      step="0.01"
                       min="1.0"
                       max="10.0"
                       value={maxLeverage}
