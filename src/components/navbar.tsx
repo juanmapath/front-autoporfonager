@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { User as UserIcon, LogOut, LogIn, Layers, FlaskConical, Home, Loader2 } from "lucide-react";
+import { User as UserIcon, LogOut, LogIn, Layers, FlaskConical, Home, Loader2, Activity } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 
 export default function Navbar() {
@@ -92,6 +92,24 @@ export default function Navbar() {
                   <FlaskConical className="w-3.5 h-3.5" />
                 )}
                 <span>Backtest Lab</span>
+              </Link>
+              <Link
+                href="/crypto"
+                onClick={() => handleNavClick("/crypto")}
+                className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                  pathname.startsWith("/crypto")
+                    ? "bg-navy text-white font-bold shadow-sm"
+                    : pendingPath === "/crypto"
+                    ? "bg-tech-blue/10 text-tech-blue font-bold"
+                    : "text-slate-muted hover:text-navy hover:bg-slate-50"
+                }`}
+              >
+                {pendingPath === "/crypto" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Activity className="w-3.5 h-3.5 text-emerald-success" />
+                )}
+                <span>Crypto 24/7</span>
               </Link>
             </nav>
           )}
