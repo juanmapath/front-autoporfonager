@@ -1074,7 +1074,7 @@ export default function CryptoPerpsPage() {
                       <td className="py-2 font-mono">${Number(c.equity_usdt).toFixed(2)}</td>
                       <td className="py-2 font-mono">{Number(c.dd_scale).toFixed(2)}x</td>
                       <td className="py-2 text-[11px] text-slate-muted">
-                        Entradas: {c.actions_summary?.entries?.length || 0} · Salidas: {c.actions_summary?.exits?.length || 0} · SL: {c.actions_summary?.sl_hits?.length || 0}
+                        Entradas: {c.actions_summary?.entries?.length || 0} · Salidas: {c.actions_summary?.exits?.length || 0} · SL: {c.actions_summary?.sl_hits?.length || 0} · Cold-Start Bloq: {c.actions_summary?.cold_start_blocked?.length || 0}
                       </td>
                       <td className="py-2 font-mono">{c.duration_seconds}s</td>
                     </tr>
