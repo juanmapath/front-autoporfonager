@@ -94,7 +94,12 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
       throw new Error(errorMsg || `API error: ${res.status} ${res.statusText}`);
     }
 
-    return await res.json();
+    if (res.status === 204) {
+      return null;
+    }
+
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
   } catch (err: any) {
     console.warn(`Error fetching ${endpoint}:`, err.message);
     throw err;

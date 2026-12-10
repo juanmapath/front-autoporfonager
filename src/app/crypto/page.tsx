@@ -353,9 +353,10 @@ export default function CryptoPerpsPage() {
   const handleDeleteSymbol = async (symbolId: number) => {
     if (!detail) return;
     setBusyAction(`del_${symbolId}`);
+    setBanner(null);
     try {
       await fetchApi(`/crypto/portfolios/${detail.id}/symbols/${symbolId}/`, { method: "DELETE" });
-      await loadDetail(detail.id);
+      await Promise.all([loadDetail(detail.id), loadOverview()]);
     } catch (err: any) {
       setBanner({ type: "err", text: err.message });
     } finally {
