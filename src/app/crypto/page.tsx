@@ -15,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   TrendingDown,
@@ -46,6 +47,8 @@ interface CryptoPortfolioSummary {
   target_annual_vol: string;
   max_asset_weight: string;
   max_gross_leverage: string;
+  dd_scale_1?: string;
+  dd_scale_2?: string;
   cold_start_max_age_bars: number;
   cold_start_max_ext_atr: string;
   telegram_enabled: boolean;
@@ -84,8 +87,11 @@ interface CryptoPortfolioDetail extends CryptoPortfolioSummary {
   recent_orders: any[];
   recent_cycles: any[];
   recent_cash_flows: any[];
+  planned_weights?: Record<string, { weight_pct: number; notional_usdt: number; ann_vol_pct: number | null }>;
   stats: {
     total_return_pct: number;
+    gross_notional_usdt?: number;
+    current_gross_leverage?: number;
     total_trades: number;
     win_rate_pct: number;
     realized_net_pnl_usdt: number;
@@ -94,6 +100,84 @@ interface CryptoPortfolioDetail extends CryptoPortfolioSummary {
     avg_slippage_bps: number;
   };
 }
+
+const RISK_PRESETS = [
+  {
+    id: "conservative",
+    label: "Conservador",
+    subtitle: "vol_target_dd · 35% Vol · 1.00x",
+    highlight: false,
+    values: {
+      sizing_mode: "vol_target_dd",
+      target_annual_vol: "35",
+      max_gross_leverage: "1.00",
+      max_asset_weight: "25",
+      nominal_leverage: "3",
+      dd_scale_1: "15",
+      dd_scale_2: "25",
+    },
+  },
+  {
+    id: "spec_standard",
+    label: "Spec Estándar",
+    subtitle: "vol_target_dd · 45% Vol · 1.25x",
+    highlight: false,
+    values: {
+      sizing_mode: "vol_target_dd",
+      target_annual_vol: "45",
+      max_gross_leverage: "1.25",
+      max_asset_weight: "30",
+      nominal_leverage: "3",
+      dd_scale_1: "15",
+      dd_scale_2: "25",
+    },
+  },
+  {
+    id: "turbo_dd",
+    label: "Turbo Controlado",
+    subtitle: "vol_target_dd · 70% Vol · 1.75x",
+    highlight: false,
+    values: {
+      sizing_mode: "vol_target_dd",
+      target_annual_vol: "70",
+      max_gross_leverage: "1.75",
+      max_asset_weight: "35",
+      nominal_leverage: "5",
+      dd_scale_1: "15",
+      dd_scale_2: "25",
+    },
+  },
+  {
+    id: "vol_target_2x_90",
+    label: "Vol Target 2.00x (90% Vol)",
+    subtitle: "vol_target · 90% Vol · 2.00x · Cross 5x",
+    highlight: true,
+    values: {
+      sizing_mode: "vol_target",
+      target_annual_vol: "90",
+      max_gross_leverage: "2.00",
+      max_asset_weight: "40",
+      nominal_leverage: "5",
+      dd_scale_1: "15",
+      dd_scale_2: "25",
+    },
+  },
+  {
+    id: "equal_lev_15",
+    label: "Equal Leveraged 1.50x",
+    subtitle: "equal_weight · 1.50x / N · Cross 5x",
+    highlight: false,
+    values: {
+      sizing_mode: "equal_weight",
+      target_annual_vol: "45",
+      max_gross_leverage: "1.50",
+      max_asset_weight: "30",
+      nominal_leverage: "5",
+      dd_scale_1: "15",
+      dd_scale_2: "25",
+    },
+  },
+];
 
 const ENV_BADGE: Record<string, string> = {
   paper_live_data: "bg-slate-100 text-slate-700 border-slate-200",
@@ -145,6 +229,16 @@ export default function CryptoPerpsPage() {
 
   const [customSymbolInput, setCustomSymbolInput] = useState("");
   const [telegramChatDraft, setTelegramChatDraft] = useState("");
+  const [showRiskTuning, setShowRiskTuning] = useState(false);
+  const [riskForm, setRiskForm] = useState({
+    sizing_mode: "equal_weight",
+    target_annual_vol: "45",
+    max_gross_leverage: "1.25",
+    max_asset_weight: "30",
+    nominal_leverage: "3",
+    dd_scale_1: "15",
+    dd_scale_2: "25",
+  });
 
   const loadOverview = useCallback(async () => {
     try {
@@ -174,6 +268,15 @@ export default function CryptoPerpsPage() {
       const data: CryptoPortfolioDetail = await fetchApi(`/crypto/portfolios/${id}/`);
       setDetail(data);
       setTelegramChatDraft(data.telegram_chat_id || "");
+      setRiskForm({
+        sizing_mode: data.sizing_mode,
+        target_annual_vol: String(Math.round(Number(data.target_annual_vol || 0.45) * 100)),
+        max_gross_leverage: Number(data.max_gross_leverage || 1.25).toFixed(2),
+        max_asset_weight: String(Math.round(Number(data.max_asset_weight || 0.30) * 100)),
+        nominal_leverage: String(data.nominal_leverage || 3),
+        dd_scale_1: String(Math.round(Number(data.dd_scale_1 || 0.15) * 100)),
+        dd_scale_2: String(Math.round(Number(data.dd_scale_2 || 0.25) * 100)),
+      });
     } catch (err: any) {
       setBanner({ type: "err", text: err.message });
     }
@@ -687,21 +790,23 @@ export default function CryptoPerpsPage() {
                   </span>
                 </div>
                 <p className="text-xs text-slate-muted mt-0.5">
-                  Cross Margin {detail.nominal_leverage}x · Smart Cold-Start (&le;{detail.cold_start_max_age_bars} velas, &le;{detail.cold_start_max_ext_atr} ATR)
+                  Cross Margin {detail.nominal_leverage}x · Tope Bruto {Number(detail.max_gross_leverage).toFixed(2)}x · Target Vol {Math.round(Number(detail.target_annual_vol) * 100)}% · Max/Par {Math.round(Number(detail.max_asset_weight) * 100)}%
                   {detail.credential_label ? ` · Key: ${detail.credential_label}` : ""}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={detail.sizing_mode}
-                  onChange={(e) => handlePatchPortfolio({ sizing_mode: e.target.value }, "sizing")}
-                  className="px-2.5 py-2 text-xs font-semibold border border-slate-subtle rounded-xl bg-slate-50 text-navy"
+                <button
+                  onClick={() => setShowRiskTuning((v) => !v)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${
+                    showRiskTuning
+                      ? "bg-navy text-white border-navy"
+                      : "bg-slate-50 text-navy border-slate-subtle hover:bg-slate-100"
+                  }`}
                 >
-                  <option value="equal_weight">equal_weight (1/N)</option>
-                  <option value="vol_target">vol_target (45% Vol)</option>
-                  <option value="vol_target_dd">vol_target_dd (Vol + DD)</option>
-                </select>
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Tuning Riesgo / Leverage</span>
+                </button>
 
                 <button
                   onClick={() => handlePatchPortfolio({ trading_enabled: !detail.trading_enabled }, "toggle")}
@@ -745,14 +850,145 @@ export default function CryptoPerpsPage() {
               </div>
             </div>
 
+            {/* Risk & Leverage Tuning Drawer */}
+            {showRiskTuning && (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-extrabold text-navy uppercase tracking-wide">
+                      Tuning de Apalancamiento y Volatilidad Objetivo
+                    </h3>
+                    <p className="text-[11px] text-slate-muted">
+                      Aplica a las próximas entradas (no altera posiciones abiertas). Al guardar Cross Margin (x), Binance actualiza el leverage nominal antes de la siguiente orden.
+                    </p>
+                  </div>
+                </div>
+
+                {/* 1-Click Presets */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                  {RISK_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setRiskForm({ ...preset.values })}
+                      className={`text-left p-2.5 rounded-xl border transition-all ${
+                        preset.highlight
+                          ? "bg-navy text-white border-navy hover:opacity-95 shadow-sm"
+                          : "bg-white text-navy border-slate-subtle hover:border-tech-blue"
+                      }`}
+                    >
+                      <div className="text-xs font-extrabold">{preset.label}</div>
+                      <div className={`text-[10px] mt-0.5 ${preset.highlight ? "text-emerald-300" : "text-slate-muted"}`}>
+                        {preset.subtitle}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Editable Numeric Controls */}
+                <div className="grid grid-cols-2 md:grid-cols-7 gap-2.5 items-end">
+                  <div className="col-span-2 md:col-span-2">
+                    <label className="block text-[10px] font-bold text-slate-muted uppercase mb-1">Modo de Sizing</label>
+                    <select
+                      value={riskForm.sizing_mode}
+                      onChange={(e) => setRiskForm({ ...riskForm, sizing_mode: e.target.value })}
+                      className="w-full px-2.5 py-2 text-xs font-semibold border border-slate-subtle rounded-xl bg-white text-navy"
+                    >
+                      <option value="equal_weight">equal_weight (Gross / N)</option>
+                      <option value="vol_target">vol_target (Target Vol)</option>
+                      <option value="vol_target_dd">vol_target_dd (Vol + Freno DD)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-muted uppercase mb-1">Target Vol (%)</label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={150}
+                      step={5}
+                      disabled={riskForm.sizing_mode === "equal_weight"}
+                      value={riskForm.target_annual_vol}
+                      onChange={(e) => setRiskForm({ ...riskForm, target_annual_vol: e.target.value })}
+                      className="w-full px-2.5 py-2 text-xs font-mono border border-slate-subtle rounded-xl bg-white disabled:opacity-40"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-muted uppercase mb-1">Max Bruto (x)</label>
+                    <input
+                      type="number"
+                      min={0.25}
+                      max={3.0}
+                      step={0.05}
+                      value={riskForm.max_gross_leverage}
+                      onChange={(e) => setRiskForm({ ...riskForm, max_gross_leverage: e.target.value })}
+                      className="w-full px-2.5 py-2 text-xs font-mono border border-slate-subtle rounded-xl bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-muted uppercase mb-1">Max / Par (%)</label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={100}
+                      step={5}
+                      value={riskForm.max_asset_weight}
+                      onChange={(e) => setRiskForm({ ...riskForm, max_asset_weight: e.target.value })}
+                      className="w-full px-2.5 py-2 text-xs font-mono border border-slate-subtle rounded-xl bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-muted uppercase mb-1">Cross Binance (x)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      step={1}
+                      value={riskForm.nominal_leverage}
+                      onChange={(e) => setRiskForm({ ...riskForm, nominal_leverage: e.target.value })}
+                      className="w-full px-2.5 py-2 text-xs font-mono border border-slate-subtle rounded-xl bg-white"
+                    />
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={async () => {
+                        await handlePatchPortfolio(
+                          {
+                            sizing_mode: riskForm.sizing_mode,
+                            target_annual_vol: (Number(riskForm.target_annual_vol) / 100).toFixed(4),
+                            max_gross_leverage: Number(riskForm.max_gross_leverage).toFixed(4),
+                            max_asset_weight: (Number(riskForm.max_asset_weight) / 100).toFixed(4),
+                            nominal_leverage: Number(riskForm.nominal_leverage),
+                            dd_scale_1: (Number(riskForm.dd_scale_1) / 100).toFixed(4),
+                            dd_scale_2: (Number(riskForm.dd_scale_2) / 100).toFixed(4),
+                          },
+                          "risk_tuning"
+                        );
+                        setShowRiskTuning(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700"
+                    >
+                      {busyAction === "risk_tuning" ? "Guardando..." : "Guardar"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* KPIs */}
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-7 gap-3">
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <div className="text-[10px] font-bold text-slate-muted uppercase">Equity MTM</div>
                 <div className="text-base font-black text-navy mt-0.5">${Number(detail.equity_usdt).toFixed(2)}</div>
                 <div className={`text-[11px] font-bold ${detail.stats.total_return_pct >= 0 ? "text-emerald-600" : "text-red-600"}`}>
                   {detail.stats.total_return_pct >= 0 ? "+" : ""}{detail.stats.total_return_pct}%
                 </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                <div className="text-[10px] font-bold text-slate-muted uppercase">Apalancamiento</div>
+                <div className="text-base font-black text-navy mt-0.5">{(detail.stats.current_gross_leverage ?? 0).toFixed(2)}x</div>
+                <div className="text-[11px] text-slate-muted">Máx {Number(detail.max_gross_leverage).toFixed(2)}x · Cross {detail.nominal_leverage}x</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <div className="text-[10px] font-bold text-slate-muted uppercase">Drawdown</div>
@@ -883,7 +1119,14 @@ export default function CryptoPerpsPage() {
                         <tr key={s.id} className="hover:bg-slate-50/60">
                           <td className="py-2.5 pr-3">
                             <div className="font-bold text-navy font-mono">{s.symbol}</div>
-                            <div className="text-[10px] text-slate-muted">{s.tier} · {s.warmup_bars} velas</div>
+                            <div className="text-[10px] text-slate-muted">
+                              {s.tier} · {s.warmup_bars}v
+                              {detail.planned_weights?.[s.symbol] && (
+                                <span className="text-tech-blue font-semibold">
+                                  {" "}· Próx: ${detail.planned_weights[s.symbol].notional_usdt.toFixed(0)} ({detail.planned_weights[s.symbol].weight_pct}%)
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="py-2.5 px-2">
                             <select
