@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { User as UserIcon, LogOut, LogIn, Layers, FlaskConical, Home, Loader2, Activity } from "lucide-react";
+import { User as UserIcon, LogOut, LogIn, Layers, FlaskConical, Home, Loader2, Activity, Cpu, PieChart } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 
 export default function Navbar() {
@@ -40,7 +40,7 @@ export default function Navbar() {
             </span>
           </Link>
 
-          {/* Staff Navigation ONLY for Strategies & Backtest */}
+          {/* Staff Navigation */}
           {isAuthenticated && user?.is_staff && !isAuthPage && (
             <nav className="hidden md:flex items-center gap-1.5 text-xs font-semibold">
               <Link
@@ -56,6 +56,24 @@ export default function Navbar() {
               >
                 {pendingPath === "/" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Home className="w-3.5 h-3.5" />}
                 <span>Home</span>
+              </Link>
+              <Link
+                href="/admin/bundles"
+                onClick={() => handleNavClick("/admin/bundles")}
+                className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                  pathname === "/admin/bundles"
+                    ? "bg-navy text-white font-bold shadow-sm"
+                    : pendingPath === "/admin/bundles"
+                    ? "bg-tech-blue/10 text-tech-blue font-bold"
+                    : "text-slate-muted hover:text-navy hover:bg-slate-50"
+                }`}
+              >
+                {pendingPath === "/admin/bundles" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Cpu className="w-3.5 h-3.5 text-tech-blue" />
+                )}
+                <span>Motores Inteligentes</span>
               </Link>
               <Link
                 href="/admin/strategies"
@@ -110,6 +128,44 @@ export default function Navbar() {
                   <Activity className="w-3.5 h-3.5 text-emerald-success" />
                 )}
                 <span>Crypto 24/7</span>
+              </Link>
+            </nav>
+          )}
+
+          {/* Client Navigation (simple, sin bots ni Crypto en Fase 1) */}
+          {isAuthenticated && !user?.is_staff && !isAuthPage && (
+            <nav className="hidden md:flex items-center gap-1.5 text-xs font-semibold">
+              <Link
+                href="/"
+                onClick={() => handleNavClick("/")}
+                className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                  pathname === "/"
+                    ? "bg-navy text-white font-bold shadow-sm"
+                    : pendingPath === "/"
+                    ? "bg-tech-blue/10 text-tech-blue font-bold"
+                    : "text-slate-muted hover:text-navy hover:bg-slate-50"
+                }`}
+              >
+                {pendingPath === "/" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Home className="w-3.5 h-3.5" />}
+                <span>Mi Portafolio</span>
+              </Link>
+              <Link
+                href="/allocations"
+                onClick={() => handleNavClick("/allocations")}
+                className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                  pathname === "/allocations"
+                    ? "bg-navy text-white font-bold shadow-sm"
+                    : pendingPath === "/allocations"
+                    ? "bg-tech-blue/10 text-tech-blue font-bold"
+                    : "text-slate-muted hover:text-navy hover:bg-slate-50"
+                }`}
+              >
+                {pendingPath === "/allocations" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <PieChart className="w-3.5 h-3.5 text-tech-blue" />
+                )}
+                <span>Motores Inteligentes</span>
               </Link>
             </nav>
           )}
