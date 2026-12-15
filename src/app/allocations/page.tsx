@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { fetchApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import ClientBundleAllocator from "@/components/ClientBundleAllocator";
 
 function formatDate(iso: string) {
   const [y, m, d] = iso.split("-").map((n) => parseInt(n));
@@ -1192,6 +1193,7 @@ function ChangePlanModal({ plan, onCancel, onConfirm }: { plan: any; onCancel: (
 }
 
 export default function AllocationsPage() {
+  const { user, isAuthenticated, loading } = useAuth();
   return (
     <Suspense
       fallback={
@@ -1200,7 +1202,7 @@ export default function AllocationsPage() {
         </div>
       }
     >
-      <AllocationsContent />
+      {!loading && isAuthenticated && !user?.is_staff ? <ClientBundleAllocator /> : <AllocationsContent />}
     </Suspense>
   );
 }

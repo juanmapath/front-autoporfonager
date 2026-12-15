@@ -29,6 +29,7 @@ import {
 import { fetchApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import EquityHistoryChart from "@/components/EquityHistoryChart";
+import ClientDashboard from "@/components/ClientDashboard";
 
 const PAGE_SIZE = 10;
 
@@ -71,6 +72,14 @@ const POLICY_HINTS: Record<string, string> = {
 };
 
 export default function DashboardPage() {
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  if (!authLoading && isAuthenticated && !user?.is_staff) {
+    return <ClientDashboard />;
+  }
+  return <StaffDashboardPage />;
+}
+
+function StaffDashboardPage() {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
   const [portfolios, setPortfolios] = useState<any[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
