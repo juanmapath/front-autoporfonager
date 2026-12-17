@@ -171,7 +171,7 @@ export default function AdminBundlesPage() {
   };
 
   const openEdit = (b: any) => {
-    setBacktestReport(null);
+    setBacktestReport(b.backtest_summary && Object.keys(b.backtest_summary).length > 0 ? b.backtest_summary : null);
     setForm({
       id: b.id,
       name: b.name || "",
@@ -295,6 +295,16 @@ export default function AdminBundlesPage() {
         sharpe_ratio: form.sharpe_ratio === "" ? null : form.sharpe_ratio,
         metrics_as_of: form.metrics_as_of || null,
         metrics_source: form.metrics_source,
+        backtest_summary: backtestReport
+          ? {
+              start_date: backtestReport.start_date,
+              end_date: backtestReport.end_date,
+              real_weight_pct: backtestReport.real_weight_pct,
+              proxy_weight_pct: backtestReport.proxy_weight_pct,
+              proxy_vol_mult: backtestReport.proxy_vol_mult,
+              strategies: backtestReport.strategies || [],
+            }
+          : undefined,
         allocations: form.allocations.map((a) => ({
           strategy: a.strategy,
           target_weight: (a.weight_pct / 100).toFixed(4),
@@ -623,6 +633,34 @@ export default function AdminBundlesPage() {
                     <div className="text-[10px] font-semibold text-slate-muted uppercase">Max Drawdown</div>
                     <div className="font-mono font-bold text-sm text-red-600 mt-0.5">{fmtDd(b.max_drawdown)}</div>
                   </div>
+                </div>
+
+                {/* Live Track Record & Simulation Coverage */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] px-3 py-2 rounded-xl bg-slate-50/80 border border-slate-100">
+                  {b.live_track_record ? (
+                    <span className="text-navy font-medium">
+                      <strong className="text-emerald-700">Track Record Real:</strong>{" "}
+                      <span className="font-mono">{fmtPct(b.live_track_record.total_return_pct)}</span>
+                      {" · DD "}
+                      <span className="font-mono text-red-600">{fmtDd(b.live_track_record.max_drawdown_pct)}</span>
+                      {" · "}
+                      <span className="text-slate-muted">
+                        {b.live_track_record.observations} día(s) desde {b.live_track_record.since}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="text-slate-muted">
+                      Track record real: <strong className="text-navy">registrando al cierre diario</strong>
+                    </span>
+                  )}
+                  {b.backtest_summary?.strategies?.length > 0 && (
+                    <span className="font-mono text-[10px] font-bold text-slate-muted">
+                      Simulación: <span className="text-emerald-700">{b.backtest_summary.real_weight_pct}% Real</span>
+                      {b.backtest_summary.proxy_weight_pct > 0 ? (
+                        <> / <span className="text-amber-700">{b.backtest_summary.proxy_weight_pct}% Proxy</span></>
+                      ) : null}
+                    </span>
+                  )}
                 </div>
 
                 {/* Internal Bots Composition (Admin Only) */}
