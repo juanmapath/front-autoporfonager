@@ -132,7 +132,7 @@ export default function Navbar() {
             </nav>
           )}
 
-          {/* Client Navigation (simple, sin bots ni Crypto en Fase 1) */}
+          {/* Client Navigation (Stocks + Crypto 24/7 Motores Inteligentes) */}
           {isAuthenticated && !user?.is_staff && !isAuthPage && (
             <nav className="hidden md:flex items-center gap-1.5 text-xs font-semibold">
               <Link
@@ -166,6 +166,24 @@ export default function Navbar() {
                   <PieChart className="w-3.5 h-3.5 text-tech-blue" />
                 )}
                 <span>Motores Inteligentes</span>
+              </Link>
+              <Link
+                href="/crypto"
+                onClick={() => handleNavClick("/crypto")}
+                className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                  pathname.startsWith("/crypto")
+                    ? "bg-navy text-white font-bold shadow-sm"
+                    : pendingPath === "/crypto"
+                    ? "bg-tech-blue/10 text-tech-blue font-bold"
+                    : "text-slate-muted hover:text-navy hover:bg-slate-50"
+                }`}
+              >
+                {pendingPath === "/crypto" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Activity className="w-3.5 h-3.5 text-emerald-success" />
+                )}
+                <span>Crypto 24/7</span>
               </Link>
             </nav>
           )}

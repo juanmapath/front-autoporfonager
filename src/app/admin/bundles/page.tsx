@@ -19,9 +19,11 @@ import {
   Users,
   TrendingUp,
   ShieldAlert,
+  Activity,
 } from "lucide-react";
 import { fetchApi } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import AdminCryptoBundlesPanel from "@/components/AdminCryptoBundlesPanel";
 
 const CATEGORY_OPTIONS = [
   { value: "growth", label: "Crecimiento" },
@@ -88,6 +90,7 @@ const emptyForm = () => ({
 
 export default function AdminBundlesPage() {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const [marketTab, setMarketTab] = useState<"stocks" | "crypto">("stocks");
   const [bundles, setBundles] = useState<any[]>([]);
   const [strategies, setStrategies] = useState<any[]>([]);
   const [clientCfg, setClientCfg] = useState<any | null>(null);
@@ -437,23 +440,61 @@ export default function AdminBundlesPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => setShowCfgPanel((v) => !v)}
-            className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-subtle bg-white text-navy hover:bg-slate-50 flex items-center gap-1.5 shadow-card-subtle"
-          >
-            <Settings2 className="w-4 h-4 text-tech-blue" />
-            <span>Defaults Clientes</span>
-          </button>
-          <button
-            onClick={openCreate}
-            className="px-4 py-2 rounded-xl text-xs font-bold bg-navy text-white hover:bg-navy/90 flex items-center gap-1.5 shadow-md"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Nuevo Motor Inteligente</span>
-          </button>
-        </div>
+        {marketTab === "stocks" && (
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => setShowCfgPanel((v) => !v)}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-subtle bg-white text-navy hover:bg-slate-50 flex items-center gap-1.5 shadow-card-subtle"
+            >
+              <Settings2 className="w-4 h-4 text-tech-blue" />
+              <span>Defaults Clientes</span>
+            </button>
+            <button
+              onClick={openCreate}
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-navy text-white hover:bg-navy/90 flex items-center gap-1.5 shadow-md"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Nuevo Motor Inteligente</span>
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Market Selector Tabs: Stocks & ETFs vs Crypto 24/7 */}
+      <div className="inline-flex items-center p-1 rounded-2xl bg-slate-100 border border-slate-subtle gap-1">
+        <button
+          type="button"
+          onClick={() => setMarketTab("stocks")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
+            marketTab === "stocks"
+              ? "bg-white text-navy shadow-sm"
+              : "text-slate-muted hover:text-navy"
+          }`}
+        >
+          <Cpu className="w-4 h-4 text-tech-blue" />
+          <span>Stocks & ETFs</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-slate-100 text-navy">
+            {bundles.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMarketTab("crypto")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all ${
+            marketTab === "crypto"
+              ? "bg-white text-navy shadow-sm"
+              : "text-slate-muted hover:text-navy"
+          }`}
+        >
+          <Activity className="w-4 h-4 text-emerald-success" />
+          <span>Crypto 24/7</span>
+        </button>
+      </div>
+
+      {marketTab === "crypto" ? (
+        <AdminCryptoBundlesPanel />
+      ) : (
+        <>
 
       {/* Alerts */}
       {toast && (
@@ -1253,6 +1294,8 @@ export default function AdminBundlesPage() {
             ) : null}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { fetchApi } from "@/lib/api";
+import ClientCryptoDashboard from "@/components/ClientCryptoDashboard";
 import {
   Activity,
   AlertTriangle,
@@ -192,6 +193,14 @@ const ENV_LABEL: Record<string, string> = {
 };
 
 export default function CryptoPerpsPage() {
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  if (!authLoading && isAuthenticated && !user?.is_staff) {
+    return <ClientCryptoDashboard />;
+  }
+  return <StaffCryptoPerpsPage />;
+}
+
+function StaffCryptoPerpsPage() {
   const { user, isAuthenticated, loading: authLoading } = useAuth();
 
   const [portfolios, setPortfolios] = useState<CryptoPortfolioSummary[]>([]);
