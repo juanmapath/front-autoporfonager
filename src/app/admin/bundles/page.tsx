@@ -103,6 +103,7 @@ export default function AdminBundlesPage() {
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
   const [backtesting, setBacktesting] = useState(false);
+  const [backtestReport, setBacktestReport] = useState<any | null>(null);
   const [botToAdd, setBotToAdd] = useState<string>("");
 
   // Propagate modal
@@ -165,10 +166,12 @@ export default function AdminBundlesPage() {
   const openCreate = () => {
     setForm(emptyForm());
     setBotToAdd("");
+    setBacktestReport(null);
     setShowModal(true);
   };
 
   const openEdit = (b: any) => {
+    setBacktestReport(null);
     setForm({
       id: b.id,
       name: b.name || "",
@@ -250,9 +253,12 @@ export default function AdminBundlesPage() {
         max_drawdown: res.max_drawdown ?? "",
         sharpe_ratio: res.sharpe_ratio ?? "",
         metrics_as_of: res.metrics_as_of || "",
-        metrics_source: "backtest",
+        metrics_source: res.proxy_weight_pct > 0 ? "hybrid" : "backtest",
       }));
-      notify(`Métricas calculadas desde backtest (${res.start_date} a ${res.end_date}).`);
+      setBacktestReport(res);
+      notify(
+        `Métricas calculadas (${res.start_date} a ${res.end_date}) · ${res.real_weight_pct}% real / ${res.proxy_weight_pct}% Proxy SPY.`
+      );
     } catch (e: any) {
       setError(e.message || "Error calculando métricas desde backtest.");
     } finally {
@@ -1006,6 +1012,61 @@ export default function AdminBundlesPage() {
                     />
                   </div>
                 </div>
+
+                {/* Desglose transparente por bot del último cálculo */}
+                {backtestReport?.strategies?.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200/70 space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-navy">
+                        Desglose de simulación ({backtestReport.start_date} → {backtestReport.end_date})
+                      </span>
+                      <span className="font-mono text-slate-muted">
+                        <strong className="text-emerald-700">{backtestReport.real_weight_pct}% Real</strong>
+                        {backtestReport.proxy_weight_pct > 0 ? (
+                          <>
+                            {" · "}
+                            <strong className="text-amber-700">
+                              {backtestReport.proxy_weight_pct}% Proxy SPY (1x CAGR · {backtestReport.proxy_vol_mult}x Vol)
+                            </strong>
+                          </>
+                        ) : null}
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {backtestReport.strategies.map((st: any) => {
+                        const isProxy = st.simulation_mode === "proxy_spy_mode_b";
+                        return (
+                          <div
+                            key={st.strategy_id}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-subtle text-[11px]"
+                          >
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-navy">{st.strategy_name}</span>
+                              <span className="font-mono text-slate-muted">({Math.round(st.weight * 100)}%)</span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  isProxy
+                                    ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                    : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                }`}
+                              >
+                                {st.simulation_label || (isProxy ? "Proxy SPY" : "Backtest Real")}
+                              </span>
+                            </div>
+                            <div className="font-mono text-slate-muted flex items-center gap-3 shrink-0">
+                              <span>
+                                CAGR: <strong className="text-navy">{fmtPct(st.cagr_pct)}</strong>
+                              </span>
+                              <span>
+                                DD: <strong className="text-red-600">{fmtDd(st.max_drawdown_pct)}</strong>
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Publicación */}
